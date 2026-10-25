@@ -139,6 +139,34 @@ class MaintenanceLogForm(FlaskForm):
     submit = SubmitField("Registrar serviço")
 
 
+_PDF = [FileAllowed(["pdf"], "Envie apenas arquivos PDF.")]
+
+
+class VehicleServiceForm(FlaskForm):
+    description = StringField("O que foi trocado/feito", validators=[DataRequired(), Length(max=255)])
+    service_date = DateField("Data", validators=[DataRequired()])
+    service_km = IntegerField("KM", validators=[Optional(), NumberRange(min=0)])
+    cost = DecimalField("Valor (R$)", places=2, validators=[Optional()])
+    invoice = FileField("PDF da nota fiscal", validators=[Optional()] + _PDF)
+    payment = FileField("PDF do comprovante de pagamento", validators=[Optional()] + _PDF)
+    next_change_date = DateField("Previsão próxima troca (data)", validators=[Optional()])
+    next_change_km = IntegerField("Previsão próxima troca (KM)", validators=[Optional(), NumberRange(min=0)])
+    notes = TextAreaField("Observações", validators=[Optional()])
+    submit = SubmitField("Salvar troca")
+
+
+class VehicleComponentsForm(FlaskForm):
+    battery_description = StringField("Bateria atual (marca/modelo)", validators=[Optional(), Length(max=120)])
+    battery_installed_date = DateField("Bateria instalada em", validators=[Optional()])
+    battery_next_change_date = DateField("Previsão troca da bateria", validators=[Optional()])
+    tires_description = StringField("Pneus atuais (marca/medida)", validators=[Optional(), Length(max=120)])
+    tires_installed_date = DateField("Pneus instalados em", validators=[Optional()])
+    tires_installed_km = IntegerField("KM na instalação dos pneus", validators=[Optional(), NumberRange(min=0)])
+    tires_next_change_date = DateField("Previsão troca dos pneus (data)", validators=[Optional()])
+    tires_next_change_km = IntegerField("Previsão troca dos pneus (KM)", validators=[Optional(), NumberRange(min=0)])
+    submit = SubmitField("Salvar bateria e pneus")
+
+
 class RecurringItemForm(FlaskForm):
     name = StringField("Nome (ex: Prestação financiamento)", validators=[DataRequired(), Length(max=120)])
     amount = DecimalField("Valor (R$)", places=2, validators=[DataRequired()])

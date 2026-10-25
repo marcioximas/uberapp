@@ -1,13 +1,52 @@
 from datetime import date
+import os
+import uuid
 
-from flask import Blueprint, render_template, redirect, url_for, flash
+from flask import (
+    Blueprint, render_template, redirect, url_for, flash, current_app, send_from_directory, abort,
+)
 from flask_login import login_required, current_user
 
 from extensions import db
-from forms import MaintenanceItemForm, MaintenanceLogForm
-from models import Car, MaintenanceItem, MaintenanceLog
+from forms import (
+    MaintenanceItemForm, MaintenanceLogForm, VehicleServiceForm, VehicleComponentsForm,
+)
+from models import Car, MaintenanceItem, MaintenanceLog, VehicleService
 
 maintenance_bp = Blueprint("maintenance", __name__, url_prefix="/manutencao")
+
+COMPONENT_FIELDS = (
+    "battery_description", "battery_installed_date", "battery_next_change_date",
+    "tires_description", "tires_installed_date", "tires_installed_km",
+    "tires_next_change_date", "tires_next_change_km",
+)
+
+
+def _pasta_docs():
+    pasta = os.path.join(current_app.config["UPLOAD_FOLDER"], "manutencao")
+    os.makedirs(pasta, exist_ok=True)
+    return pasta
+
+
+def _salvar_pdf(arquivo):
+    """Salva o PDF com nome aleatório; retorna None se não houver arquivo
+    e levanta ValueError se o conteúdo não for realmente um PDF."""
+    if not arquivo or not getattr(arquivo, "filename", ""):
+        return None
+    if arquivo.read(5) != b"%PDF-":
+        raise ValueError("O arquivo enviado não é um PDF válido.")
+    arquivo.seek(0)
+    nome = f"{uuid.uuid4().hex}.pdf"
+    arquivo.save(os.path.join(_pasta_docs(), nome))
+    return nome
+
+
+def _remover_pdf(nome):
+    if nome:
+        try:
+            os.remove(os.path.join(_pasta_docs(), nome))
+        except OSError:
+            pass
 
 
 @maintenance_bp.route("/")
@@ -15,6 +54,97 @@ maintenance_bp = Blueprint("maintenance", __name__, url_prefix="/manutencao")
 def hub():
     cars = Car.query.filter_by(active=True).order_by(Car.plate).all()
     return render_template("maintenance/hub.html", cars=cars)
+
+
+@maintenance_bp.route("/<int:car_id>/veiculo", methods=["GET", "POST"])
+@login_required
+def vehicle(car_id):
+    car = Car.query.get_or_404(car_id)
+    components_form = VehicleComponentsForm(obj=car)
+    service_form = VehicleServiceForm(prefix="svc")
+    return render_template(
+        "maintenance/vehicle.html",
+        car=car,
+        components_form=components_form,
+        service_form=service_form,
+        hoje=date.today(),
+    )
+
+
+@maintenance_bp.route("/<int:car_id>/veiculo/componentes", methods=["POST"])
+@login_required
+def save_components(car_id):
+    car = Car.query.get_or_404(car_id)
+    form = VehicleComponentsForm()
+    if form.validate_on_submit():
+        for campo in COMPONENT_FIELDS:
+            setattr(car, campo, getattr(form, campo).data or None)
+        db.session.commit()
+        flash("Bateria e pneus atualizados.", "success")
+    else:
+        flash("Não foi possível salvar bateria e pneus — confira os dados.", "danger")
+    return redirect(url_for("maintenance.vehicle", car_id=car.id))
+
+
+@maintenance_bp.route("/<int:car_id>/veiculo/trocas", methods=["POST"])
+@login_required
+def add_service(car_id):
+    car = Car.query.get_or_404(car_id)
+    form = VehicleServiceForm(prefix="svc")
+    if form.validate_on_submit():
+        salvos = []
+        try:
+            invoice = _salvar_pdf(form.invoice.data)
+            salvos.append(invoice)
+            payment = _salvar_pdf(form.payment.data)
+            salvos.append(payment)
+        except ValueError as exc:
+            for nome in salvos:
+                _remover_pdf(nome)
+            flash(str(exc), "danger")
+            return redirect(url_for("maintenance.vehicle", car_id=car.id))
+        db.session.add(VehicleService(
+            car_id=car.id,
+            description=form.description.data,
+            service_date=form.service_date.data,
+            service_km=form.service_km.data,
+            cost=form.cost.data,
+            invoice_filename=invoice,
+            payment_filename=payment,
+            next_change_date=form.next_change_date.data,
+            next_change_km=form.next_change_km.data,
+            notes=form.notes.data,
+            created_by_user_id=current_user.id,
+        ))
+        db.session.commit()
+        flash("Troca registrada.", "success")
+    else:
+        erros = "; ".join(m for msgs in form.errors.values() for m in msgs)
+        flash(f"Não foi possível registrar a troca — {erros}", "danger")
+    return redirect(url_for("maintenance.vehicle", car_id=car.id))
+
+
+@maintenance_bp.route("/trocas/<int:service_id>/excluir", methods=["POST"])
+@login_required
+def delete_service(service_id):
+    servico = VehicleService.query.get_or_404(service_id)
+    car_id = servico.car_id
+    _remover_pdf(servico.invoice_filename)
+    _remover_pdf(servico.payment_filename)
+    db.session.delete(servico)
+    db.session.commit()
+    flash("Troca excluída.", "info")
+    return redirect(url_for("maintenance.vehicle", car_id=car_id))
+
+
+@maintenance_bp.route("/documentos/<int:service_id>/<tipo>")
+@login_required
+def service_document(service_id, tipo):
+    servico = VehicleService.query.get_or_404(service_id)
+    nome = {"nota": servico.invoice_filename, "pagamento": servico.payment_filename}.get(tipo)
+    if not nome:
+        abort(404)
+    return send_from_directory(_pasta_docs(), nome, mimetype="application/pdf")
 
 
 @maintenance_bp.route("/<int:car_id>/checklist")

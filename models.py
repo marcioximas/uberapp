@@ -47,6 +47,21 @@ class Car(db.Model):
     active = db.Column(db.Boolean, default=True, nullable=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
+    battery_description = db.Column(db.String(120))
+    battery_installed_date = db.Column(db.Date)
+    battery_next_change_date = db.Column(db.Date)
+    tires_description = db.Column(db.String(120))
+    tires_installed_date = db.Column(db.Date)
+    tires_installed_km = db.Column(db.Integer)
+    tires_next_change_date = db.Column(db.Date)
+    tires_next_change_km = db.Column(db.Integer)
+
+    services = db.relationship(
+        "VehicleService",
+        back_populates="car",
+        order_by="VehicleService.service_date.desc()",
+        cascade="all, delete-orphan",
+    )
     rental_agreements = db.relationship(
         "RentalAgreement", back_populates="car", order_by="RentalAgreement.start_date.desc()"
     )
@@ -280,6 +295,29 @@ class MaintenanceLog(db.Model):
 
     def __repr__(self):
         return f"<MaintenanceLog item={self.maintenance_item_id} {self.done_date}>"
+
+
+class VehicleService(db.Model):
+    """Troca/serviço feito no veículo, com comprovantes em PDF e previsão da próxima."""
+
+    __tablename__ = "vehicle_services"
+
+    id = db.Column(db.Integer, primary_key=True)
+    car_id = db.Column(db.Integer, db.ForeignKey("cars.id"), nullable=False)
+    description = db.Column(db.String(255), nullable=False)
+    service_date = db.Column(db.Date, nullable=False)
+    service_km = db.Column(db.Integer)
+    cost = db.Column(db.Numeric(10, 2))
+    invoice_filename = db.Column(db.String(255))
+    payment_filename = db.Column(db.String(255))
+    next_change_date = db.Column(db.Date)
+    next_change_km = db.Column(db.Integer)
+    notes = db.Column(db.Text)
+    created_by_user_id = db.Column(db.Integer, db.ForeignKey("users.id"))
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    car = db.relationship("Car", back_populates="services")
+    created_by = db.relationship("User")
 
 
 class GPSReading(db.Model):

@@ -16,7 +16,8 @@
     <tr>
       <td>{{ car.plate }}</td>
       <td>{{ car.current_km|km }}</td>
-      <td><a href="{{ url_for('maintenance.checklist', car_id=car.id) }}" class="btn btn-sm btn-outline-secondary">Ver checklist</a></td>
+      <td><a href="{{ url_for('maintenance.checklist', car_id=car.id) }}" class="btn btn-sm btn-outline-secondary">Ver checklist</a>
+        <a href="{{ url_for('maintenance.vehicle', car_id=car.id) }}" class="btn btn-sm btn-outline-primary">Trocas, bateria e pneus</a></td>
     </tr>
     {% endfor %}
   </tbody>

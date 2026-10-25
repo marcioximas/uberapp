@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+{% from "partials/_macros.html" import render_field %}
+{% block title %}Manutenção — {{ car.plate }}{% endblock %}
+{% macro prazo(data, hoje) -%}
+  {%- if data -%}
+    {{ data.strftime("%d/%m/%Y") }}
+    {% if data < hoje %}<span class="badge bg-danger">Vencida</span>
+    {% elif (data - hoje).days <= 30 %}<span class="badge bg-warning text-dark">Em {{ (data - hoje).days }} dias</span>{% endif %}
+  {%- else -%}-{%- endif -%}
+{%- endmacro %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h1 class="h4 mb-0">{{ car.plate }}{% if car.model %} — {{ car.model }}{% endif %} (KM atual: {{ car.current_km|km }})</h1>
+  <a href="{{ url_for('maintenance.checklist', car_id=car.id) }}" class="btn btn-outline-secondary btn-sm">Checklist por intervalo</a>
+</div>
+
+<div class="card mb-4">
+  <div class="card-header">Bateria e pneus atuais</div>
+  <div class="card-body">
+    <div class="row mb-3 small">
+      <div class="col-md-6">
+        <strong>Bateria:</strong> {{ car.battery_description or "não informada" }}<br>
+        Instalada em: {{ car.battery_installed_date.strftime("%d/%m/%Y") if car.battery_installed_date else "-" }}<br>
+        Previsão de troca: {{ prazo(car.battery_next_change_date, hoje) }}
+      </div>
+      <div class="col-md-6">
+        <strong>Pneus:</strong> {{ car.tires_description or "não informados" }}<br>
+        Instalados em: {{ car.tires_installed_date.strftime("%d/%m/%Y") if car.tires_installed_date else "-" }}
+        {% if car.tires_installed_km is not none %}({{ car.tires_installed_km|km }} km){% endif %}<br>
+        Previsão de troca: {{ prazo(car.tires_next_change_date, hoje) }}
+        {% if car.tires_next_change_km is not none %}
+          / {{ car.tires_next_change_km|km }} km
+          {% if car.current_km >= car.tires_next_change_km %}<span class="badge bg-danger">KM atingido</span>{% endif %}
+        {% endif %}
+      </div>
+    </div>
+    <form method="post" action="{{ url_for('maintenance.save_components', car_id=car.id) }}" class="row g-2">
+      {{ components_form.hidden_tag() }}
+      <div class="col-md-4">{{ render_field(components_form.battery_description) }}</div>
+      <div class="col-md-4">{{ render_field(components_form.battery_installed_date, type="date") }}</div>
+      <div class="col-md-4">{{ render_field(components_form.battery_next_change_date, type="date") }}</div>
+      <div class="col-md-3">{{ render_field(components_form.tires_description) }}</div>
+      <div class="col-md-2">{{ render_field(components_form.tires_installed_date, type="date") }}</div>
+      <div class="col-md-2">{{ render_field(components_form.tires_installed_km) }}</div>
+      <div class="col-md-3">{{ render_field(components_form.tires_next_change_date, type="date") }}</div>
+      <div class="col-md-2">{{ render_field(components_form.tires_next_change_km) }}</div>
+      <div class="col-12">{{ components_form.submit(class="btn btn-sm btn-primary") }}</div>
+    </form>
+  </div>
+</div>
+
+<div class="card mb-4">
+  <div class="card-header">Registrar troca / serviço</div>
+  <div class="card-body">
+    <form method="post" enctype="multipart/form-data" action="{{ url_for('maintenance.add_service', car_id=car.id) }}" class="row g-2">
+      {{ service_form.hidden_tag() }}
+      <div class="col-md-6">{{ render_field(service_form.description) }}</div>
+      <div class="col-md-3">{{ render_field(service_form.service_date, type="date") }}</div>
+      <div class="col-md-3">{{ render_field(service_form.service_km) }}</div>
+      <div class="col-md-3">{{ render_field(service_form.cost) }}</div>
+      <div class="col-md-3">{{ render_field(service_form.next_change_date, type="date") }}</div>
+      <div class="col-md-3">{{ render_field(service_form.next_change_km) }}</div>
+      <div class="col-md-3">{{ render_field(service_form.notes) }}</div>
+      <div class="col-md-6">{{ render_field(service_form.invoice, accept="application/pdf,.pdf") }}</div>
+      <div class="col-md-6">{{ render_field(service_form.payment, accept="application/pdf,.pdf") }}</div>
+      <div class="col-12">{{ service_form.submit(class="btn btn-sm btn-primary") }}</div>
+    </form>
+  </div>
+</div>
+
+<h2 class="h5">Histórico de trocas</h2>
+{% if not car.services %}<p class="text-muted">Nenhuma troca registrada.</p>{% endif %}
+<div class="table-responsive">
+<table class="table table-sm bg-white">
+  {% if car.services %}
+  <thead><tr><th>Data</th><th>O que foi trocado</th><th>KM</th><th>Valor</th><th>Próxima troca</th><th>Comprovantes</th><th></th></tr></thead>
+  {% endif %}
+  <tbody>
+  {% for s in car.services %}
+    <tr>
+      <td>{{ s.service_date.strftime("%d/%m/%Y") }}</td>
+      <td>{{ s.description }}{% if s.notes %}<div class="text-muted small">{{ s.notes }}</div>{% endif %}</td>
+      <td>{{ s.service_km|km if s.service_km is not none else "-" }}</td>
+      <td>{{ "R$ %.2f"|format(s.cost) if s.cost is not none else "-" }}</td>
+      <td>{{ prazo(s.next_change_date, hoje) }}{% if s.next_change_km is not none %} / {{ s.next_change_km|km }} km{% endif %}</td>
+      <td>
+        {% if s.invoice_filename %}<a href="{{ url_for('maintenance.service_document', service_id=s.id, tipo='nota') }}" target="_blank">Nota</a>{% endif %}
+        {% if s.payment_filename %}<a href="{{ url_for('maintenance.service_document', service_id=s.id, tipo='pagamento') }}" target="_blank">Pagamento</a>{% endif %}
+      </td>
+      <td>
+        <form method="post" action="{{ url_for('maintenance.delete_service', service_id=s.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="btn btn-sm btn-outline-danger" onclick="return confirm('Excluir esta troca e seus comprovantes?')">Excluir</button>
+        </form>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+<a href="{{ url_for('cars.detail', car_id=car.id) }}" class="btn btn-outline-secondary btn-sm">Voltar ao carro</a>
+{% endblock %}
