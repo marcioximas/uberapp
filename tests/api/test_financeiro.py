@@ -14,6 +14,8 @@ from models import (
     RecurringOccurrence,
     AdHocEntry,
     CashSettings,
+    PartnerContribution,
+    PartnerContributionOccurrence,
 )
 
 
@@ -52,6 +54,46 @@ def test_upload_csv_imports_and_reconciles(auth_client, db):
     assert batch.row_count == 1
     transacao = Transaction.query.first()
     assert transacao.status == "matched"
+
+
+def test_recurring_item_stores_paid_by_and_can_be_updated(auth_client, db):
+    car = Car(plate="ABC1D23", model="Onix")
+    db.session.add(car)
+    db.session.commit()
+
+    resp = auth_client.post(
+        f"/carros/{car.id}/contas-fixas/novo",
+        data={
+            "name": "Seguro",
+            "amount": "250.00",
+            "paid_by": "Ximas",
+            "type": "expense",
+            "frequency": "monthly",
+            "day_of_month": "5",
+            "start_date": "2026-12-01",
+        },
+        follow_redirects=True,
+    )
+    assert resp.status_code == 200
+    item = RecurringItem.query.filter_by(name="Seguro").one()
+    assert item.paid_by == "Ximas"
+
+    resp = auth_client.post(
+        f"/financeiro/contas-fixas/{item.id}/editar",
+        data={
+            "name": "Seguro",
+            "amount": "250.00",
+            "paid_by": "Henrique",
+            "type": "expense",
+            "frequency": "monthly",
+            "day_of_month": "5",
+            "start_date": "2026-12-01",
+        },
+        follow_redirects=True,
+    )
+    assert resp.status_code == 200
+    db.session.refresh(item)
+    assert item.paid_by == "Henrique"
 
 
 def test_upload_planilha_xlsx_imports_and_reconciles(auth_client, db):
@@ -260,3 +302,137 @@ def test_configuracoes_saves_cash_settings(auth_client, db):
     assert resp.status_code == 200
     settings = CashSettings.get()
     assert float(settings.saldo_inicial) == 1000.00
+
+
+def test_aporte_mensal_socio_gera_ocorrencias_e_entra_no_caixa(auth_client, db):
+    from projecao import calcular_saldo_atual
+
+    settings = CashSettings.get()
+    settings.saldo_inicial = 0
+    settings.saldo_data = date(2026, 1, 1)
+    db.session.commit()
+
+    resp = auth_client.post(
+        "/financeiro/aportes/novo",
+        data={
+            "partner": "Henrique",
+            "amount": "1000.00",
+            "day_of_month": "5",
+            "start_date": "2026-10-01",
+            "installments": "3",
+        },
+        follow_redirects=True,
+    )
+    assert resp.status_code == 200
+    aporte = PartnerContribution.query.one()
+    assert aporte.partner == "Henrique"
+    assert aporte.end_date == date(2026, 12, 5)
+
+    resp = auth_client.get("/financeiro/mes-a-mes?ano=2026&mes=11")
+    assert resp.status_code == 200
+    assert "Aportes dos sócios" in resp.get_data(as_text=True)
+
+    ocorrencias = PartnerContributionOccurrence.query.order_by(
+        PartnerContributionOccurrence.due_date
+    ).all()
+    assert [o.due_date for o in ocorrencias][:2] == [date(2026, 10, 5), date(2026, 11, 5)]
+
+    nov = ocorrencias[1]
+    auth_client.post(f"/financeiro/aportes/ocorrencias/{nov.id}/confirmar")
+    assert db.session.get(PartnerContributionOccurrence, nov.id).status == "received"
+    assert calcular_saldo_atual() == 1000
+
+    auth_client.post(f"/financeiro/aportes/ocorrencias/{nov.id}/confirmar")
+    assert db.session.get(PartnerContributionOccurrence, nov.id).status == "pending"
+
+    resp = auth_client.get("/financeiro/aportes")
+    assert resp.status_code == 200
+    assert "Henrique" in resp.get_data(as_text=True)
+
+
+def test_excluir_aporte_com_historico_desativa(auth_client, db):
+    aporte = PartnerContribution(
+        partner="Ximas", amount=500, day_of_month=10, start_date=date(2026, 1, 1)
+    )
+    db.session.add(aporte)
+    db.session.commit()
+    auth_client.get("/financeiro/aportes")  # gera ocorrências
+    auth_client.post(f"/financeiro/aportes/{aporte.id}/excluir")
+    assert db.session.get(PartnerContribution, aporte.id).active is False
+
+
+def test_conta_paga_por_socio_vira_aporte_automatico(auth_client, db):
+    from projecao import calcular_saldo_atual
+
+    settings = CashSettings.get()
+    settings.saldo_inicial = 0
+    settings.saldo_data = date(2026, 1, 1)
+    car = Car(plate="ABC1D23", model="Onix")
+    db.session.add(car)
+    db.session.commit()
+    item = RecurringItem(
+        car_id=car.id, name="Seguro", amount=300, paid_by="Ximas", type="expense",
+        frequency="monthly", day_of_month=5, start_date=date(2027, 1, 1),
+        end_date=date(2027, 1, 31),
+    )
+    db.session.add(item)
+    db.session.commit()
+    auth_client.get("/financeiro/mes-a-mes?ano=2027&mes=1")
+    ocorrencia = RecurringOccurrence.query.one()
+
+    auth_client.post(f"/financeiro/ocorrencias/{ocorrencia.id}/confirmar")
+    aporte = PartnerContributionOccurrence.query.one()
+    assert aporte.partner == "Ximas"
+    assert aporte.status == "received"
+    assert aporte.amount == 300
+    assert aporte.contribution_id is None
+    assert calcular_saldo_atual() == 0  # saída do caixa compensada pelo aporte
+
+    auth_client.post(f"/financeiro/ocorrencias/{ocorrencia.id}/valor", data={"amount": "320"})
+    assert PartnerContributionOccurrence.query.one().amount == 320
+
+    resp = auth_client.get("/financeiro/mes-a-mes?ano=2027&mes=1")
+    assert "Pagou Seguro (ABC1D23)" in resp.get_data(as_text=True)
+
+    auth_client.post(f"/financeiro/ocorrencias/{ocorrencia.id}/confirmar")  # volta a pendente
+    assert PartnerContributionOccurrence.query.count() == 0
+
+
+def test_conta_paga_pelos_carros_nao_gera_aporte(auth_client, db):
+    car = Car(plate="ABC1D23", model="Onix")
+    db.session.add(car)
+    db.session.commit()
+    item = RecurringItem(
+        car_id=car.id, name="Rastreador", amount=80, paid_by="Carros", type="expense",
+        frequency="monthly", day_of_month=5, start_date=date(2026, 11, 1),
+        end_date=date(2026, 11, 30),
+    )
+    db.session.add(item)
+    db.session.commit()
+    auth_client.get("/financeiro/mes-a-mes?ano=2026&mes=11")
+    ocorrencia = RecurringOccurrence.query.one()
+    auth_client.post(f"/financeiro/ocorrencias/{ocorrencia.id}/confirmar")
+    assert PartnerContributionOccurrence.query.count() == 0
+
+
+def test_parcelas_ate_mes_passado_sao_pagas_pelos_carros(auth_client, db):
+    car = Car(plate="ABC1D23", model="Onix")
+    db.session.add(car)
+    db.session.commit()
+    item = RecurringItem(
+        car_id=car.id, name="Seguro", amount=300, paid_by="Henrique", type="expense",
+        frequency="monthly", day_of_month=5, start_date=date(2026, 11, 1),
+        end_date=date(2026, 12, 31),
+    )
+    db.session.add(item)
+    db.session.commit()
+    auth_client.get("/financeiro/mes-a-mes?ano=2026&mes=12")
+    nov, dez = RecurringOccurrence.query.order_by(RecurringOccurrence.due_date).all()
+    assert nov.paid_by == "Carros"  # antes do corte: pago pelos carros
+    assert dez.paid_by is None and dez.pago_por == "Henrique"
+
+    auth_client.post(f"/financeiro/ocorrencias/{nov.id}/confirmar")
+    auth_client.post(f"/financeiro/ocorrencias/{dez.id}/confirmar")
+    aportes = PartnerContributionOccurrence.query.all()
+    assert [a.recurring_occurrence_id for a in aportes] == [dez.id]
+    assert aportes[0].partner == "Henrique"

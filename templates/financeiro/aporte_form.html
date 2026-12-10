@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% from "partials/_macros.html" import render_field %}
+{% block title %}{{ "Editar aporte" if item else "Novo aporte mensal" }}{% endblock %}
+{% block content %}
+<h1 class="h4 mb-3">{{ "Editar aporte" if item else "Novo aporte mensal" }}</h1>
+<div class="row">
+  <div class="col-md-6">
+    <form method="post">
+      {{ form.hidden_tag() }}
+      {{ render_field(form.partner) }}
+      {{ render_field(form.amount) }}
+      {{ render_field(form.day_of_month) }}
+      {{ render_field(form.start_date) }}
+      {{ render_field(form.installments) }}
+      {% if item and item.end_date %}
+      <p class="text-muted small">Termina em {{ item.end_date.strftime("%d/%m/%Y") }}. Preencha novamente para recalcular.</p>
+      {% endif %}
+      {{ render_field(form.notes) }}
+      {{ form.submit(class="btn btn-primary") }}
+      <a href="{{ url_for('financeiro.aportes') }}" class="btn btn-outline-secondary">Cancelar</a>
+    </form>
+  </div>
+</div>
+{% endblock %}

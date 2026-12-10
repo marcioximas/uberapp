@@ -10,6 +10,7 @@ from forms import (
     RecurringItemForm,
     AdHocEntryForm,
     CashSettingsForm,
+    PartnerContributionForm,
 )
 from models import (
     ExpectedCharge,
@@ -21,6 +22,9 @@ from models import (
     RecurringOccurrence,
     AdHocEntry,
     CashSettings,
+    PartnerContribution,
+    PartnerContributionOccurrence,
+    SOCIOS,
 )
 from importador import (
     importar_planilha_financeira,
@@ -28,7 +32,7 @@ from importador import (
     gerar_cobrancas_esperadas,
     atualizar_status_cobrancas,
 )
-from contas_fixas import gerar_ocorrencias
+from contas_fixas import gerar_ocorrencias, sincronizar_aporte_automatico
 from recorrencia import data_enesima_parcela, datas_das_parcelas
 from projecao import calcular_projecao, calcular_saldo_atual
 from whatsapp import enviar_cobranca, WhatsAppError
@@ -242,6 +246,15 @@ def mes_a_mes():
                 {"car": car, "cobrancas": cobrancas, "ocorrencias": ocorrencias, "avulsos": avulsos}
             )
 
+    aportes = (
+        PartnerContributionOccurrence.query.filter(
+            PartnerContributionOccurrence.due_date >= inicio_mes,
+            PartnerContributionOccurrence.due_date < fim_mes,
+        )
+        .order_by(PartnerContributionOccurrence.due_date)
+        .all()
+    )
+
     avulso_form = AdHocEntryForm()
     avulso_form.car_id.choices = [(c.id, c.plate) for c in cars]
 
@@ -253,6 +266,7 @@ def mes_a_mes():
         ano=ano,
         mes=mes,
         dados_por_carro=dados_por_carro,
+        aportes=aportes,
         avulso_form=avulso_form,
         mes_anterior=mes_anterior,
         mes_seguinte=mes_seguinte,
@@ -271,6 +285,9 @@ def confirmar_ocorrencia(occurrence_id):
         ocorrencia.status = "paid"
         ocorrencia.paid_date = date.today()
         flash("Ocorrência confirmada.", "success")
+        if ocorrencia.item.type == "expense" and ocorrencia.pago_por in SOCIOS:
+            flash(f"Registrado como aporte de {ocorrencia.pago_por}.", "info")
+    sincronizar_aporte_automatico(ocorrencia)
     db.session.commit()
     return redirect(request.referrer or url_for("financeiro.mes_a_mes"))
 
@@ -284,6 +301,7 @@ def editar_valor_ocorrencia(occurrence_id):
         flash("Valor inválido.", "danger")
     else:
         ocorrencia.amount = novo_valor
+        sincronizar_aporte_automatico(ocorrencia)
         db.session.commit()
         flash("Valor atualizado.", "success")
     return redirect(request.referrer or url_for("financeiro.mes_a_mes"))
@@ -297,6 +315,7 @@ def edit_recurring_item(item_id):
     if form.validate_on_submit():
         item.name = form.name.data
         item.amount = form.amount.data
+        item.paid_by = form.paid_by.data
         item.type = form.type.data
         item.frequency = form.frequency.data
         item.weekday = (
@@ -309,6 +328,8 @@ def edit_recurring_item(item_id):
                 item.start_date, item.frequency, item.weekday, item.day_of_month, form.installments.data
             )
         item.notes = form.notes.data
+        for ocorrencia in item.occurrences:
+            sincronizar_aporte_automatico(ocorrencia)
         db.session.commit()
         flash("Conta fixa atualizada.", "success")
         return redirect(url_for("cars.detail", car_id=item.car_id))
@@ -362,6 +383,123 @@ def novo_avulso():
             url_for("financeiro.mes_a_mes", ano=form.entry_date.data.year, mes=form.entry_date.data.month)
         )
     return render_template("financeiro/avulso_form.html", form=form)
+
+
+@financeiro_bp.route("/aportes")
+@login_required
+def aportes():
+    gerar_ocorrencias()
+    itens = PartnerContribution.query.order_by(
+        PartnerContribution.active.desc(), PartnerContribution.partner
+    ).all()
+    total_mensal_ativo = sum((a.amount for a in itens if a.active), 0)
+    recebidos = PartnerContributionOccurrence.query.filter_by(status="received").all()
+    totais_por_socio = {socio: 0 for socio in SOCIOS}
+    for ap in recebidos:
+        totais_por_socio[ap.partner] = totais_por_socio.get(ap.partner, 0) + ap.amount
+    automaticos = (
+        PartnerContributionOccurrence.query.filter(
+            PartnerContributionOccurrence.recurring_occurrence_id.isnot(None)
+        )
+        .order_by(PartnerContributionOccurrence.due_date.desc())
+        .limit(50)
+        .all()
+    )
+    return render_template(
+        "financeiro/aportes.html",
+        itens=itens,
+        total_mensal_ativo=total_mensal_ativo,
+        totais_por_socio=totais_por_socio,
+        automaticos=automaticos,
+    )
+
+
+def _salvar_aporte(aporte, form):
+    aporte.partner = form.partner.data
+    aporte.amount = form.amount.data
+    aporte.day_of_month = form.day_of_month.data
+    aporte.start_date = form.start_date.data
+    if form.installments.data:
+        aporte.end_date = data_enesima_parcela(
+            aporte.start_date, "monthly", None, aporte.day_of_month, form.installments.data
+        )
+    aporte.notes = form.notes.data
+
+
+@financeiro_bp.route("/aportes/novo", methods=["GET", "POST"])
+@login_required
+def novo_aporte():
+    form = PartnerContributionForm()
+    if form.validate_on_submit():
+        aporte = PartnerContribution()
+        _salvar_aporte(aporte, form)
+        db.session.add(aporte)
+        db.session.commit()
+        flash("Aporte mensal cadastrado.", "success")
+        return redirect(url_for("financeiro.aportes"))
+    return render_template("financeiro/aporte_form.html", form=form, item=None)
+
+
+@financeiro_bp.route("/aportes/<int:aporte_id>/editar", methods=["GET", "POST"])
+@login_required
+def editar_aporte(aporte_id):
+    aporte = PartnerContribution.query.get_or_404(aporte_id)
+    form = PartnerContributionForm(obj=aporte)
+    if form.validate_on_submit():
+        _salvar_aporte(aporte, form)
+        db.session.commit()
+        flash("Aporte atualizado.", "success")
+        return redirect(url_for("financeiro.aportes"))
+    return render_template("financeiro/aporte_form.html", form=form, item=aporte)
+
+
+@financeiro_bp.route("/aportes/<int:aporte_id>/excluir", methods=["POST"])
+@login_required
+def excluir_aporte(aporte_id):
+    aporte = PartnerContribution.query.get_or_404(aporte_id)
+    if aporte.occurrences:
+        aporte.active = False
+        flash("Aporte possui histórico — foi desativado em vez de excluído.", "info")
+    else:
+        db.session.delete(aporte)
+        flash("Aporte excluído.", "info")
+    db.session.commit()
+    return redirect(url_for("financeiro.aportes"))
+
+
+@financeiro_bp.route("/aportes/ocorrencias/<int:occurrence_id>/confirmar", methods=["POST"])
+@login_required
+def confirmar_aporte(occurrence_id):
+    ocorrencia = PartnerContributionOccurrence.query.get_or_404(occurrence_id)
+    if ocorrencia.recurring_occurrence_id:
+        flash("Aporte automático — altere pela conta fixa correspondente.", "danger")
+        return redirect(request.referrer or url_for("financeiro.mes_a_mes"))
+    if ocorrencia.status == "received":
+        ocorrencia.status = "pending"
+        ocorrencia.received_date = None
+        flash("Aporte marcado como pendente novamente.", "info")
+    else:
+        ocorrencia.status = "received"
+        ocorrencia.received_date = date.today()
+        flash("Aporte confirmado como recebido.", "success")
+    db.session.commit()
+    return redirect(request.referrer or url_for("financeiro.mes_a_mes"))
+
+
+@financeiro_bp.route("/aportes/ocorrencias/<int:occurrence_id>/valor", methods=["POST"])
+@login_required
+def editar_valor_aporte(occurrence_id):
+    ocorrencia = PartnerContributionOccurrence.query.get_or_404(occurrence_id)
+    novo_valor = request.form.get("amount", type=float)
+    if ocorrencia.recurring_occurrence_id:
+        flash("Aporte automático — altere pela conta fixa correspondente.", "danger")
+    elif novo_valor is None or novo_valor < 0:
+        flash("Valor inválido.", "danger")
+    else:
+        ocorrencia.amount = novo_valor
+        db.session.commit()
+        flash("Valor do aporte atualizado.", "success")
+    return redirect(request.referrer or url_for("financeiro.mes_a_mes"))
 
 
 @financeiro_bp.route("/projecao")

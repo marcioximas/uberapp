@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Respostas de manutenção{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h1 class="h4 mb-0">Respostas do Google Forms para revisão</h1>
+  <a href="{{ url_for('maintenance.hub') }}" class="btn btn-outline-secondary btn-sm">Voltar à manutenção</a>
+</div>
+{% if not pendentes %}
+<p class="text-muted">Nenhuma resposta aguardando revisão.</p>
+{% endif %}
+{% for p in pendentes %}
+<div class="card mb-3">
+  <div class="card-body">
+    <div class="d-flex justify-content-between flex-wrap gap-2">
+      <div>
+        <h2 class="h6">{{ p.car.plate }} — {{ p.description }}</h2>
+        <p class="small text-muted mb-2">
+          Enviado por {{ p.driver_name or "motorista não informado" }} em {{ p.submitted_at.strftime("%d/%m/%Y %H:%M") }}.
+          Serviço em {{ p.service_date.strftime("%d/%m/%Y") }}.
+          {% if p.service_km is not none %}KM {{ p.service_km|km }}.{% endif %}
+          {% if p.cost is not none %}Valor R$ {{ "%.2f"|format(p.cost) }}.{% endif %}
+        </p>
+        {% if p.notes %}<p class="small mb-2">{{ p.notes }}</p>{% endif %}
+        <p class="small mb-2">
+          Próxima troca: {{ p.next_change_date.strftime("%d/%m/%Y") if p.next_change_date else "-" }}
+          {% if p.next_change_km is not none %}/ {{ p.next_change_km|km }} km{% endif %}
+        </p>
+        {% if p.battery_description or p.battery_next_change_date %}
+        <p class="small mb-1">Bateria: {{ p.battery_description or "sem descrição" }}; próxima troca {{ p.battery_next_change_date.strftime("%d/%m/%Y") if p.battery_next_change_date else "-" }}.</p>
+        {% endif %}
+        {% if p.tires_description or p.tires_next_change_date or p.tires_next_change_km is not none %}
+        <p class="small mb-1">Pneus: {{ p.tires_description or "sem descrição" }}; próxima troca {{ p.tires_next_change_date.strftime("%d/%m/%Y") if p.tires_next_change_date else "-" }}{% if p.tires_next_change_km is not none %} / {{ p.tires_next_change_km|km }} km{% endif %}.</p>
+        {% endif %}
+        <div class="d-flex gap-3 small">
+          {% if p.invoice_filename %}<a href="{{ url_for('maintenance.pending_document', pending_id=p.id, tipo='nota') }}" target="_blank">Abrir nota fiscal (PDF)</a>{% endif %}
+          {% if p.payment_filename %}<a href="{{ url_for('maintenance.pending_document', pending_id=p.id, tipo='pagamento') }}" target="_blank">Abrir comprovante (PDF)</a>{% endif %}
+        </div>
+      </div>
+      <div class="d-flex gap-2 align-items-start">
+        <form method="post" action="{{ url_for('maintenance.approve_import', pending_id=p.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="btn btn-sm btn-success">Aprovar e registrar</button>
+        </form>
+        <form method="post" action="{{ url_for('maintenance.reject_import', pending_id=p.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="btn btn-sm btn-outline-danger" onclick="return confirm('Rejeitar esta resposta?')">Rejeitar</button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+{% endfor %}
+{% endblock %}

@@ -320,6 +320,64 @@ class VehicleService(db.Model):
     created_by = db.relationship("User")
 
 
+class PendingVehicleService(db.Model):
+    __tablename__ = "pending_vehicle_services"
+
+    id = db.Column(db.Integer, primary_key=True)
+    external_response_id = db.Column(db.String(120), unique=True, nullable=False)
+    car_id = db.Column(db.Integer, db.ForeignKey("cars.id"), nullable=False)
+    driver_name = db.Column(db.String(120))
+    description = db.Column(db.String(255), nullable=False)
+    service_date = db.Column(db.Date, nullable=False)
+    service_km = db.Column(db.Integer)
+    cost = db.Column(db.Numeric(10, 2))
+    invoice_filename = db.Column(db.String(255))
+    payment_filename = db.Column(db.String(255))
+    next_change_date = db.Column(db.Date)
+    next_change_km = db.Column(db.Integer)
+    notes = db.Column(db.Text)
+    battery_description = db.Column(db.String(120))
+    battery_installed_date = db.Column(db.Date)
+    battery_next_change_date = db.Column(db.Date)
+    tires_description = db.Column(db.String(120))
+    tires_installed_date = db.Column(db.Date)
+    tires_installed_km = db.Column(db.Integer)
+    tires_next_change_date = db.Column(db.Date)
+    tires_next_change_km = db.Column(db.Integer)
+    status = db.Column(db.String(20), nullable=False, default="pending")
+    submitted_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    reviewed_at = db.Column(db.DateTime)
+    reviewed_by_user_id = db.Column(db.Integer, db.ForeignKey("users.id"))
+
+    car = db.relationship("Car")
+    reviewed_by = db.relationship("User")
+
+
+class WeeklyVehicleInspection(db.Model):
+    __tablename__ = "weekly_vehicle_inspections"
+
+    id = db.Column(db.Integer, primary_key=True)
+    external_response_id = db.Column(db.String(120), unique=True, nullable=False)
+    car_id = db.Column(db.Integer, db.ForeignKey("cars.id"), nullable=False)
+    driver_name = db.Column(db.String(120), nullable=False)
+    inspection_date = db.Column(db.Date, nullable=False)
+    odometer_km = db.Column(db.Integer, nullable=False)
+    next_oil_change_km = db.Column(db.Integer, nullable=False)
+    checklist = db.Column(db.JSON, nullable=False)
+    safety_issue = db.Column(db.Boolean, nullable=False)
+    issue_description = db.Column(db.Text)
+    photo_front_filename = db.Column(db.String(255), nullable=False)
+    photo_rear_filename = db.Column(db.String(255), nullable=False)
+    photo_sides_filename = db.Column(db.String(255), nullable=False)
+    photo_dashboard_filename = db.Column(db.String(255), nullable=False)
+    photo_interior_filename = db.Column(db.String(255), nullable=False)
+    photo_oil_sticker_filename = db.Column(db.String(255), nullable=False)
+    declaration_confirmed = db.Column(db.Boolean, nullable=False)
+    submitted_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+
+    car = db.relationship("Car")
+
+
 class GPSReading(db.Model):
     __tablename__ = "gps_readings"
 
@@ -421,6 +479,7 @@ class RecurringItem(db.Model):
     car_id = db.Column(db.Integer, db.ForeignKey("cars.id"), nullable=False)
     name = db.Column(db.String(120), nullable=False)
     amount = db.Column(db.Numeric(10, 2), nullable=False)
+    paid_by = db.Column(db.String(20))
     type = db.Column(db.String(10), nullable=False)  # "income" | "expense"
     frequency = db.Column(db.String(10), nullable=False)  # "weekly" | "monthly"
     weekday = db.Column(db.Integer)
@@ -471,9 +530,15 @@ class RecurringOccurrence(db.Model):
     amount = db.Column(db.Numeric(10, 2), nullable=False)
     status = db.Column(db.String(10), nullable=False, default="pending")  # "pending" | "paid"
     paid_date = db.Column(db.Date)
+    # Quem pagou esta parcela; vazio = segue o "Pago por" da conta fixa.
+    paid_by = db.Column(db.String(20))
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     item = db.relationship("RecurringItem", back_populates="occurrences")
+
+    @property
+    def pago_por(self):
+        return self.paid_by or self.item.paid_by
 
     def __repr__(self):
         return f"<RecurringOccurrence item={self.recurring_item_id} due={self.due_date} {self.status}>"
@@ -501,6 +566,74 @@ class AdHocEntry(db.Model):
 
     def __repr__(self):
         return f"<AdHocEntry {self.description} {self.amount} {self.type}>"
+
+
+SOCIOS = ("Ximas", "Henrique")
+
+
+class PartnerContribution(db.Model):
+    """Aporte mensal feito por um sócio no caixa da empresa (não vinculado a carro)."""
+
+    __tablename__ = "partner_contributions"
+
+    id = db.Column(db.Integer, primary_key=True)
+    partner = db.Column(db.String(20), nullable=False)  # "Ximas" | "Henrique"
+    amount = db.Column(db.Numeric(10, 2), nullable=False)
+    day_of_month = db.Column(db.Integer, nullable=False)
+    start_date = db.Column(db.Date, nullable=False)
+    end_date = db.Column(db.Date)
+    active = db.Column(db.Boolean, default=True, nullable=False)
+    notes = db.Column(db.Text)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    occurrences = db.relationship(
+        "PartnerContributionOccurrence",
+        back_populates="contribution",
+        order_by="PartnerContributionOccurrence.due_date",
+    )
+
+    def __repr__(self):
+        return f"<PartnerContribution {self.partner} {self.amount}>"
+
+
+class PartnerContributionOccurrence(db.Model):
+    """Aporte de sócio efetivo num mês.
+
+    Vem de um aporte mensal programado (contribution_id) ou é criado automaticamente
+    quando uma conta fixa paga por um sócio é marcada como paga (recurring_occurrence_id).
+    """
+
+    __tablename__ = "partner_contribution_occurrences"
+    __table_args__ = (
+        db.UniqueConstraint("contribution_id", "due_date", name="uq_contribution_due_date"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    contribution_id = db.Column(
+        db.Integer, db.ForeignKey("partner_contributions.id"), nullable=True
+    )
+    recurring_occurrence_id = db.Column(
+        db.Integer, db.ForeignKey("recurring_occurrences.id"), unique=True, nullable=True
+    )
+    partner = db.Column(db.String(20), nullable=False)
+    due_date = db.Column(db.Date, nullable=False)
+    amount = db.Column(db.Numeric(10, 2), nullable=False)
+    status = db.Column(db.String(10), nullable=False, default="pending")  # "pending" | "received"
+    received_date = db.Column(db.Date)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    contribution = db.relationship("PartnerContribution", back_populates="occurrences")
+    recurring_occurrence = db.relationship("RecurringOccurrence", backref=db.backref("aporte", uselist=False))
+
+    @property
+    def origem(self):
+        if self.recurring_occurrence:
+            item = self.recurring_occurrence.item
+            return f"Pagou {item.name} ({item.car.plate})"
+        return "Aporte mensal"
+
+    def __repr__(self):
+        return f"<PartnerContributionOccurrence {self.contribution_id} {self.due_date} {self.status}>"
 
 
 class CashSettings(db.Model):

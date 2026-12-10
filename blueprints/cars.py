@@ -60,6 +60,8 @@ def edit_car(car_id):
         car.year = form.year.data
         car.renavam = form.renavam.data
         car.chassi = form.chassi.data
+        if form.current_km.data is not None:
+            car.current_km = form.current_km.data
         db.session.commit()
         flash("Carro atualizado com sucesso.", "success")
         return redirect(url_for("cars.list_cars"))
@@ -99,6 +101,7 @@ def new_recurring_item(car_id):
             car_id=car.id,
             name=form.name.data,
             amount=form.amount.data,
+            paid_by=form.paid_by.data,
             type=form.type.data,
             frequency=form.frequency.data,
             weekday=int(form.weekday.data) if form.frequency.data == "weekly" and form.weekday.data else None,

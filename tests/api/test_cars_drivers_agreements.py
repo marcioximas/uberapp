@@ -35,12 +35,33 @@ def test_edit_car(auth_client, db):
 
     auth_client.post(
         f"/carros/{car.id}/editar",
-        data={"plate": "ABC1D23", "model": "Onix Turbo", "year": "2023"},
+        data={
+            "plate": "ABC1D23",
+            "model": "Onix Turbo",
+            "year": "2023",
+            "current_km": "65432.5",
+        },
         follow_redirects=True,
     )
     db.session.refresh(car)
     assert car.model == "Onix Turbo"
     assert car.year == 2023
+    assert car.current_km == 65432.5
+
+
+def test_edit_car_rejects_negative_current_km(auth_client, db):
+    car = Car(plate="ABC1D23", model="Onix", current_km=12345)
+    db.session.add(car)
+    db.session.commit()
+
+    resp = auth_client.post(
+        f"/carros/{car.id}/editar",
+        data={"plate": "ABC1D23", "current_km": "-1"},
+    )
+
+    assert resp.status_code == 200
+    db.session.refresh(car)
+    assert car.current_km == 12345
 
 
 def test_deactivate_car(auth_client, db):

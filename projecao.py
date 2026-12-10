@@ -1,7 +1,8 @@
 """Saldo de caixa atual e projeção de fluxo de caixa (mensal, N meses à frente).
 
-A projeção soma só os valores fixos (aluguel esperado + contas fixas por carro,
-ambos já materializados como ExpectedCharge/RecurringOccurrence) — lançamentos
+A projeção soma só os valores fixos (aluguel esperado, contas fixas por carro e
+aportes mensais dos sócios, já materializados como ExpectedCharge/RecurringOccurrence/
+PartnerContributionOccurrence) — lançamentos
 avulsos (AdHocEntry) não entram, pois não são previsíveis mês a mês.
 """
 
@@ -15,6 +16,8 @@ from models import (
     AdHocEntry,
     RentalAgreement,
     RecurringItem,
+    PartnerContributionOccurrence,
+    SOCIOS,
 )
 from importador import gerar_cobrancas_esperadas, atualizar_status_cobrancas
 from contas_fixas import gerar_ocorrencias
@@ -73,6 +76,14 @@ def calcular_saldo_atual():
         sinal = 1 if a.type == "income" else -1
         saldo += sinal * Decimal(a.amount)
 
+    aportes = PartnerContributionOccurrence.query.filter(
+        PartnerContributionOccurrence.status == "received",
+        PartnerContributionOccurrence.due_date >= settings.saldo_data,
+        PartnerContributionOccurrence.due_date <= hoje,
+    ).all()
+    for ap in aportes:
+        saldo += Decimal(ap.amount)
+
     return saldo
 
 
@@ -127,7 +138,23 @@ def calcular_projecao(meses=6):
             (Decimal(o.amount) for o in ocorrencias if o.item.type == "expense"), Decimal("0")
         )
 
-        receita_total = receita + receita_fixa
+        aportes = PartnerContributionOccurrence.query.filter(
+            PartnerContributionOccurrence.status != "received",
+            PartnerContributionOccurrence.due_date >= inicio_mes,
+            PartnerContributionOccurrence.due_date <= fim_mes,
+        ).all()
+        receita_aportes = sum((Decimal(ap.amount) for ap in aportes), Decimal("0"))
+        # Contas fixas pagas por sócio viram aporte quando pagas: projeta o aporte junto.
+        receita_aportes += sum(
+            (
+                Decimal(o.amount)
+                for o in ocorrencias
+                if o.item.type == "expense" and o.pago_por in SOCIOS
+            ),
+            Decimal("0"),
+        )
+
+        receita_total = receita + receita_fixa + receita_aportes
         net = receita_total - despesa_fixa
         saldo_corrente = saldo_corrente + net
 

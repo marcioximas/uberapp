@@ -30,6 +30,7 @@ def create_app(test_config=None):
         "UPLOAD_FOLDER", os.path.join(app.root_path, "uploads")
     )
     app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024  # 16 MB
+    app.config["MAINTENANCE_FORMS_TOKEN"] = os.environ.get("MAINTENANCE_FORMS_TOKEN")
 
     if test_config:
         app.config.update(test_config)

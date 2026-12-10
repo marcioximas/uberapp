@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}Aportes dos sócios{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h1 class="h4 mb-0">Aportes dos sócios</h1>
+  <a href="{{ url_for('financeiro.novo_aporte') }}" class="btn btn-primary btn-sm">Novo aporte mensal</a>
+</div>
+<p class="text-muted">Total mensal ativo: <strong>R$ {{ "%.2f"|format(total_mensal_ativo) }}</strong>.
+  Cada aporte gera uma entrada por mês no <a href="{{ url_for('financeiro.mes_a_mes') }}">mês a mês</a>, onde é marcado como recebido.
+  Contas fixas com "Pago por" de um sócio viram aporte automaticamente quando marcadas como pagas.</p>
+
+<div class="row mb-3">
+  {% for socio, total in totais_por_socio.items() %}
+  <div class="col-md-3">
+    <div class="card"><div class="card-body py-2">
+      <div class="text-muted small">Total aportado — {{ socio }}</div>
+      <div class="h5 mb-0">R$ {{ "%.2f"|format(total) }}</div>
+    </div></div>
+  </div>
+  {% endfor %}
+</div>
+
+<h2 class="h6">Aportes mensais programados</h2>
+
+{% if not itens %}
+<p class="text-muted">Nenhum aporte cadastrado.</p>
+{% else %}
+<table class="table table-sm align-middle">
+  <thead><tr><th>Sócio</th><th>Valor mensal</th><th>Dia</th><th>Início</th><th>Fim</th><th>Recebidos</th><th>Status</th><th></th></tr></thead>
+  <tbody>
+    {% for a in itens %}
+    {% set recebidos = a.occurrences|selectattr("status", "equalto", "received")|list %}
+    <tr class="{{ '' if a.active else 'text-muted' }}">
+      <td>{{ a.partner }}</td>
+      <td>R$ {{ "%.2f"|format(a.amount) }}</td>
+      <td>{{ a.day_of_month }}</td>
+      <td>{{ a.start_date.strftime("%d/%m/%Y") }}</td>
+      <td>{{ a.end_date.strftime("%d/%m/%Y") if a.end_date else "—" }}</td>
+      <td>{{ recebidos|length }}/{{ a.occurrences|length }} (R$ {{ "%.2f"|format(recebidos|sum(attribute="amount")) }})</td>
+      <td>{{ "Ativo" if a.active else "Inativo" }}</td>
+      <td class="d-flex gap-1">
+        <a href="{{ url_for('financeiro.editar_aporte', aporte_id=a.id) }}" class="btn btn-sm btn-outline-secondary">Editar</a>
+        {% if a.active %}
+        <form method="post" action="{{ url_for('financeiro.excluir_aporte', aporte_id=a.id) }}" onsubmit="return confirm('Excluir/desativar este aporte?')">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="btn btn-sm btn-outline-danger">Excluir</button>
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+<h2 class="h6 mt-4">Aportes automáticos (contas pagas por sócios)</h2>
+{% if not automaticos %}
+<p class="text-muted">Nenhum ainda.</p>
+{% else %}
+<table class="table table-sm">
+  <thead><tr><th>Data</th><th>Sócio</th><th>Origem</th><th>Valor</th></tr></thead>
+  <tbody>
+    {% for ap in automaticos %}
+    <tr>
+      <td>{{ ap.due_date.strftime("%d/%m/%Y") }}</td>
+      <td>{{ ap.partner }}</td>
+      <td>{{ ap.origem }}</td>
+      <td>R$ {{ "%.2f"|format(ap.amount) }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}

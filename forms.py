@@ -4,6 +4,7 @@ from wtforms import (
     StringField,
     PasswordField,
     IntegerField,
+    FloatField,
     DecimalField,
     DateField,
     SelectField,
@@ -25,6 +26,7 @@ class CarForm(FlaskForm):
     year = IntegerField("Ano", validators=[Optional()])
     renavam = StringField("RENAVAM", validators=[Optional(), Length(max=20)])
     chassi = StringField("Chassi", validators=[Optional(), Length(max=30)])
+    current_km = FloatField("KM atual", validators=[Optional(), NumberRange(min=0)])
     submit = SubmitField("Salvar")
 
 
@@ -170,6 +172,16 @@ class VehicleComponentsForm(FlaskForm):
 class RecurringItemForm(FlaskForm):
     name = StringField("Nome (ex: Prestação financiamento)", validators=[DataRequired(), Length(max=120)])
     amount = DecimalField("Valor (R$)", places=2, validators=[DataRequired()])
+    paid_by = SelectField(
+        "Pago por",
+        choices=[
+            ("", "Selecione"),
+            ("Carros", "Carros"),
+            ("Ximas", "Ximas"),
+            ("Henrique", "Henrique"),
+        ],
+        validators=[DataRequired()],
+    )
     type = SelectField(
         "Tipo", choices=[("expense", "Saída"), ("income", "Entrada")], validators=[DataRequired()]
     )
@@ -197,6 +209,26 @@ class RecurringItemForm(FlaskForm):
     start_date = DateField("Início da vigência", validators=[DataRequired()])
     installments = IntegerField(
         "Número de parcelas (deixe em branco se não tiver fim definido)",
+        validators=[Optional(), NumberRange(min=1, max=600)],
+    )
+    notes = TextAreaField("Observações", validators=[Optional()])
+    submit = SubmitField("Salvar")
+
+
+from models import SOCIOS as _SOCIOS
+
+SOCIOS = [(nome, nome) for nome in _SOCIOS]
+
+
+class PartnerContributionForm(FlaskForm):
+    partner = SelectField("Sócio", choices=[("", "Selecione")] + SOCIOS, validators=[DataRequired()])
+    amount = DecimalField("Valor mensal (R$)", places=2, validators=[DataRequired()])
+    day_of_month = IntegerField(
+        "Dia do mês", validators=[DataRequired(), NumberRange(min=1, max=28)]
+    )
+    start_date = DateField("Início", validators=[DataRequired()])
+    installments = IntegerField(
+        "Número de meses (deixe em branco se não tiver fim definido)",
         validators=[Optional(), NumberRange(min=1, max=600)],
     )
     notes = TextAreaField("Observações", validators=[Optional()])

@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}Vistorias semanais{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h1 class="h4 mb-0">Vistorias semanais da frota</h1>
+  <a href="{{ url_for('maintenance.hub') }}" class="btn btn-outline-secondary btn-sm">Voltar à manutenção</a>
+</div>
+{% if not registros %}
+<p class="text-muted">Nenhuma vistoria recebida ainda.</p>
+{% endif %}
+{% for v in registros %}
+{% set has_checklist_problem = "Problema" in v.checklist.values() %}
+<div class="card mb-3 {% if v.safety_issue %}border-danger{% elif has_checklist_problem %}border-warning{% endif %}">
+  <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2 {% if v.safety_issue %}text-bg-danger{% elif has_checklist_problem %}bg-warning-subtle{% endif %}">
+    <strong>{{ v.car.plate }} — {{ v.inspection_date.strftime("%d/%m/%Y") }}</strong>
+    {% if v.safety_issue %}
+      <span class="badge bg-light text-danger">Motorista informou problema que impede uso seguro</span>
+    {% elif has_checklist_problem %}
+      <span class="badge bg-warning text-dark">Checklist contém irregularidade</span>
+    {% else %}
+      <span class="badge bg-success">Sem impedimento de segurança informado</span>
+    {% endif %}
+  </div>
+  <div class="card-body">
+    <p class="small mb-2">
+      Motorista: <strong>{{ v.driver_name }}</strong> ·
+      KM: <strong>{{ v.odometer_km|km }}</strong> ·
+      Próxima troca de óleo: <strong>{{ v.next_oil_change_km|km }} km</strong>
+      {% if v.odometer_km >= v.next_oil_change_km %}
+        <span class="badge bg-danger">KM da troca atingido</span>
+      {% else %}
+        <span class="text-muted">(faltam {{ (v.next_oil_change_km - v.odometer_km)|km }} km)</span>
+      {% endif %}
+      · Recebida {{ v.submitted_at.strftime("%d/%m/%Y %H:%M") }}
+    </p>
+    {% if v.issue_description %}
+    <div class="alert {% if v.safety_issue %}alert-danger{% else %}alert-warning{% endif %} py-2">
+      <strong>Problemas relatados:</strong> {{ v.issue_description }}
+    </div>
+    {% endif %}
+    <div class="row g-2 mb-3">
+      {% for tipo, titulo in [
+        ("front", "Frente"), ("rear", "Traseira"), ("sides", "Laterais"),
+        ("dashboard", "Painel"), ("interior", "Interior"), ("oil_sticker", "Adesivo do óleo")
+      ] %}
+      <div class="col-6 col-md-2">
+        <a href="{{ url_for('maintenance.inspection_photo', inspection_id=v.id, tipo=tipo) }}" target="_blank">
+          <img src="{{ url_for('maintenance.inspection_photo', inspection_id=v.id, tipo=tipo) }}"
+               alt="Foto {{ titulo }} — {{ v.car.plate }}" class="img-fluid rounded border"
+               style="height: 110px; width: 100%; object-fit: cover;">
+        </a>
+        <div class="small text-center">{{ titulo }}</div>
+      </div>
+      {% endfor %}
+    </div>
+    <details>
+      <summary class="small fw-semibold">Ver checklist completo</summary>
+      <div class="table-responsive mt-2">
+        <table class="table table-sm mb-0">
+          <tbody>
+          {% for chave, label in itens %}
+            {% set resposta = v.checklist.get(chave) %}
+            <tr>
+              <td>{{ label }}</td>
+              <td class="text-end">
+                {% if resposta == "Problema" %}
+                  <span class="badge bg-danger">{{ resposta }}</span>
+                {% elif resposta == "Não verificado" %}
+                  <span class="badge bg-secondary">{{ resposta }}</span>
+                {% else %}
+                  <span class="badge bg-success">{{ resposta }}</span>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </details>
+    <p class="small text-muted mt-2 mb-0">
+      {% if v.declaration_confirmed %}Declaração confirmada pelo motorista.{% endif %}
+    </p>
+  </div>
+</div>
+{% endfor %}
+{% if registros|length == 100 %}
+<p class="text-muted small">Exibindo as 100 vistorias mais recentes.</p>
+{% endif %}
+{% endblock %}

@@ -9,6 +9,7 @@
       {{ form.hidden_tag() }}
       {{ render_field(form.name) }}
       {{ render_field(form.amount) }}
+      {{ render_field(form.paid_by) }}
       {{ render_field(form.type) }}
       {{ render_field(form.frequency, id="frequency") }}
       <div id="weekly-field">{{ render_field(form.weekday) }}</div>

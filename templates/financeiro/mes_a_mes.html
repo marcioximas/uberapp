@@ -9,8 +9,58 @@
     <span class="h4 mx-2">{{ nomes_mes[mes] }}/{{ ano }}</span>
     <a href="{{ url_for('financeiro.mes_a_mes', ano=mes_seguinte[0], mes=mes_seguinte[1]) }}" class="btn btn-sm btn-outline-secondary">›</a>
   </div>
-  <a href="{{ url_for('financeiro.novo_avulso') }}" class="btn btn-primary btn-sm">Novo avulso</a>
+  <div class="d-flex gap-1">
+    <a href="{{ url_for('financeiro.aportes') }}" class="btn btn-outline-primary btn-sm">Aportes dos sócios</a>
+    <a href="{{ url_for('financeiro.novo_avulso') }}" class="btn btn-primary btn-sm">Novo avulso</a>
+  </div>
 </div>
+
+{% if aportes %}
+<div class="card mb-4">
+  <div class="card-header d-flex justify-content-between align-items-center">
+    <strong>Aportes dos sócios</strong>
+    <a href="{{ url_for('financeiro.novo_aporte') }}" class="btn btn-sm btn-outline-secondary">Novo aporte</a>
+  </div>
+  <div class="card-body">
+    <table class="table table-sm">
+      <thead><tr><th>Data</th><th>Sócio</th><th>Origem</th><th>Valor</th><th>Status</th><th></th></tr></thead>
+      <tbody>
+        {% for ap in aportes %}
+        <tr>
+          <td>{{ ap.due_date.strftime("%d/%m") }}</td>
+          <td>{{ ap.partner }}</td>
+          <td class="text-muted small">{{ ap.origem }}</td>
+          <td>
+            {% if ap.recurring_occurrence_id %}
+            R$ {{ "%.2f"|format(ap.amount) }}
+            {% else %}
+            <form method="post" action="{{ url_for('financeiro.editar_valor_aporte', occurrence_id=ap.id) }}" class="d-flex gap-1">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="number" step="0.01" name="amount" value="{{ ap.amount }}" class="form-control form-control-sm" style="width:6.5rem">
+              <button class="btn btn-sm btn-outline-secondary">Salvar</button>
+            </form>
+            {% endif %}
+          </td>
+          <td>{{ status_badge("matched" if ap.status == "received" else "pending") }}</td>
+          <td>
+            {% if ap.recurring_occurrence_id %}
+            <span class="text-muted small">automático</span>
+            {% else %}
+            <form method="post" action="{{ url_for('financeiro.confirmar_aporte', occurrence_id=ap.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="btn btn-sm btn-outline-{{ 'secondary' if ap.status == 'received' else 'success' }}">
+                {{ "Marcar pendente" if ap.status == "received" else "Marcar recebido" }}
+              </button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
 
 {% if not dados_por_carro %}
 <p class="text-muted">Nenhum carro com contas neste mês. Cadastre um contrato de aluguel ou uma conta fixa num carro.</p>
@@ -61,7 +111,7 @@
         {% for o in bloco.ocorrencias %}
         <tr>
           <td>{{ o.due_date.strftime("%d/%m") }}</td>
-          <td>{{ o.item.name }}</td>
+          <td>{{ o.item.name }}{% if o.pago_por %} <span class="text-muted small">· pago por {{ o.pago_por }}</span>{% endif %}</td>
           <td>{{ "Entrada" if o.item.type == "income" else "Saída" }}</td>
           <td>
             <form method="post" action="{{ url_for('financeiro.editar_valor_ocorrencia', occurrence_id=o.id) }}" class="d-flex gap-1">

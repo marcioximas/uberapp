@@ -6,6 +6,8 @@
   <a href="{{ url_for('gps.upload') }}" class="btn btn-primary btn-sm">Upload print GPS</a>
   <a href="{{ url_for('gps.historico') }}" class="btn btn-outline-secondary btn-sm">Histórico GPS</a>
   <a href="{{ url_for('maintenance.alertas') }}" class="btn btn-outline-danger btn-sm">Alertas da frota</a>
+  <a href="{{ url_for('maintenance.imports') }}" class="btn btn-outline-primary btn-sm">Respostas do formulário{% if pendentes %} ({{ pendentes }}){% endif %}</a>
+  <a href="{{ url_for('maintenance.weekly_inspections') }}" class="btn btn-outline-primary btn-sm">Vistorias semanais{% if alertas_vistoria %} ({{ alertas_vistoria }} com alerta no histórico){% endif %}</a>
 </div>
 
 <h2 class="h5">Checklist por carro</h2>
