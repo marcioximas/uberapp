@@ -44,13 +44,9 @@ class TestProcessar:
         monkeypatch.setattr(rs, 'CARROS_MONITORADOS', [{'placa': 'FTE-7D54', 'device_id': 222}])
         monkeypatch.setattr(rs, 'login', lambda session: 'tok123')
 
-        def gerar_relatorio_html_fake(session, token, device_id, dfrom, dto):
-            return dfrom  # devolve o datetime_from pra decidir o km no parsear fake
-
-        monkeypatch.setattr(rs, 'gerar_relatorio_html', gerar_relatorio_html_fake)
         monkeypatch.setattr(
-            rs, 'parsear_relatorio_html',
-            lambda html: {'km_rodados': km_por_dia.get(html[:10], 0)},
+            rs, 'buscar_resumo',
+            lambda session, token, cfg, dfrom, dto: {'km_rodados': km_por_dia.get(dfrom[:10], 0)},
         )
 
     def test_simulacao_nao_altera_banco(self, app, db, monkeypatch):
@@ -112,10 +108,9 @@ class TestProcessarTodos:
         ])
         monkeypatch.setattr(rs, 'login', lambda session: 'tok123')
         monkeypatch.setattr(
-            rs, 'gerar_relatorio_html',
-            lambda session, token, device_id, dfrom, dto: str(device_id),
+            rs, 'buscar_resumo',
+            lambda session, token, cfg, dfrom, dto: {'km_rodados': 50},
         )
-        monkeypatch.setattr(rs, 'parsear_relatorio_html', lambda html: {'km_rodados': 50})
 
         rs.processar_todos(app, date(2026, 8, 21), date(2026, 8, 21), aplicar=True)
 
@@ -136,13 +131,12 @@ class TestProcessarTodos:
         ])
         monkeypatch.setattr(rs, 'login', lambda session: 'tok123')
 
-        def gerar_relatorio_falho(session, token, device_id, dfrom, dto):
-            if device_id == 222:
+        def gerar_relatorio_falho(session, token, cfg, dfrom, dto):
+            if cfg['device_id'] == 222:
                 raise RuntimeError('falha de rede simulada')
-            return str(device_id)
+            return {'km_rodados': 50}
 
-        monkeypatch.setattr(rs, 'gerar_relatorio_html', gerar_relatorio_falho)
-        monkeypatch.setattr(rs, 'parsear_relatorio_html', lambda html: {'km_rodados': 50})
+        monkeypatch.setattr(rs, 'buscar_resumo', gerar_relatorio_falho)
 
         rs.processar_todos(app, date(2026, 8, 21), date(2026, 8, 21), aplicar=True)  # não deve levantar
 

@@ -30,18 +30,16 @@ from extensions import db
 from models import GPSReading
 from relatorio_gps import (
     CARROS_MONITORADOS,
-    gerar_relatorio_html,
+    buscar_resumo,
     login,
-    parsear_relatorio_html,
     resolver_carro,
 )
 
 
-def _buscar_km_do_dia(session, csrf_token, device_id, dia):
+def _buscar_km_do_dia(session, token, carro_cfg, dia):
     datetime_from = dia.strftime('%Y-%m-%d 00:00')
     datetime_to = (dia + timedelta(days=1)).strftime('%Y-%m-%d 00:00')
-    html = gerar_relatorio_html(session, csrf_token, device_id, datetime_from, datetime_to)
-    dados = parsear_relatorio_html(html)
+    dados = buscar_resumo(session, token, carro_cfg, datetime_from, datetime_to)
     if not dados:
         return 0.0
     return dados.get('km_rodados') or 0.0
@@ -68,7 +66,7 @@ def processar_carro(app, placa, data_inicio, data_fim, aplicar=False):
     session.headers['User-Agent'] = 'uberapp-ressincronizar-gps/1.0'
 
     with app.app_context():
-        csrf_token = login(session)
+        token = login(session)
 
         carro = resolver_carro(placa, None)
         if carro is None:
@@ -109,7 +107,7 @@ def processar_carro(app, placa, data_inicio, data_fim, aplicar=False):
         novas_leituras = []
         dia = data_inicio
         while dia <= data_fim:
-            km_dia = _buscar_km_do_dia(session, csrf_token, carro_cfg['device_id'], dia)
+            km_dia = _buscar_km_do_dia(session, token, carro_cfg, dia)
             km_acumulado += km_dia
             print(f"  {dia}: {km_dia:.2f} km (acumulado {km_acumulado:.2f})")
             novas_leituras.append(GPSReading(

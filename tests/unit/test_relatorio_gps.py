@@ -3,120 +3,59 @@ from datetime import datetime, timedelta, timezone
 import relatorio_gps as rg
 
 
-def _linha_relatorio(dispositivo, inicio, fim, distancia, vel_max='0 KM',
-                      tempo_desloc='0h 0min 0s', tempo_parado='0h 0min 0s'):
-    return f'''<!DOCTYPE html>
-<html><body class="reports">
-<div class="panel panel-default">
-  <div class="panel-heading">Tipo de relatório: Informações gerais (resumo)</div>
-  <div class="panel-body no-padding">
-    <table class="table table-hover">
-      <thead><tr>
-        <th>Dispositivo</th><th>Início Route</th><th>Rota final</th>
-        <th>Distância do percurso</th><th>Tempo de deslocamento</th>
-        <th>Tempo Parado</th><th>Velocidade máxima</th>
-      </tr></thead>
-      <tbody>
-        <tr>
-          <td>{dispositivo}</td>
-          <td>{inicio}</td>
-          <td>{fim}</td>
-          <td>{distancia}</td>
-          <td>{tempo_desloc}</td>
-          <td>{tempo_parado}</td>
-          <td>{vel_max}</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-</div>
-</body></html>'''
+CARRO_CFG = {'placa': 'FJU-4E83', 'apelido': 'HB20S', 'device_id': 7837}
 
 
-class TestParsearRelatorioHtml:
-    def test_extrai_dispositivo_placa_e_apelido(self):
-        html = _linha_relatorio(
-            'HENRIQUE - FJU-4E83 - HB20S',
-            '10-08-2026 04:55:00', '16-08-2026 23:15:31', '1509 Km',
-        )
-        dados = rg.parsear_relatorio_html(html)
-        assert dados['motorista'] == 'HENRIQUE'
+def _historico(distancia='327.85 km', move='5h 40min', vel='140 km/h'):
+    # Recorte do JSON real de /api/get_history (só os campos usados).
+    return {
+        'top_speed': vel,
+        'distance_sum': distancia,
+        'move_duration': move,
+        'stop_duration': '11h 26min',
+        'hodometro': {'inicio': 933.2, 'fim': 961.5, 'total': 1157.9, 'pendente': False},
+        'device': {'id': 7837, 'fuel_price': ''},
+    }
+
+
+class TestParsearHistorico:
+    def _parse(self, historico):
+        return rg.parsear_historico(historico, CARRO_CFG,
+                                    '2026-12-13 08:00', '2026-12-14 08:00')
+
+    def test_placa_e_apelido_vem_da_configuracao(self):
+        dados = self._parse(_historico())
         assert dados['placa'] == 'FJU-4E83'
         assert dados['apelido'] == 'HB20S'
 
-    def test_km_com_ponto_decimal_nao_e_confundido_com_milhar(self):
-        # Regressão: "248.64 Km" já foi lido como 24864.0 (ponto tratado
-        # como separador de milhar). O relatório usa ponto como decimal.
-        html = _linha_relatorio(
-            'HENRIQUE - FJU-4E83 - HB20S',
-            '16-08-2026 13:56:03', '17-08-2026 13:54:23', '248.64 Km',
-        )
-        dados = rg.parsear_relatorio_html(html)
-        assert dados['km_rodados'] == 248.64
+    def test_km_com_ponto_decimal(self):
+        assert self._parse(_historico(distancia='327.85 km'))['km_rodados'] == 327.85
 
-    def test_km_inteiro_sem_decimal(self):
-        html = _linha_relatorio(
-            'HENRIQUE - FJU-4E83 - HB20S',
-            '10-08-2026 04:55:00', '16-08-2026 23:15:31', '1509 Km',
-        )
-        dados = rg.parsear_relatorio_html(html)
-        assert dados['km_rodados'] == 1509.0
+    def test_km_zero_quando_carro_parado(self):
+        dados = self._parse(_historico(distancia='0.00 km', move='0min', vel='0 km/h'))
+        assert dados['km_rodados'] == 0.0
+        assert dados['tempo_em_movimento_minutos'] == 0
+        assert dados['velocidade_maxima'] == 0.0
 
     def test_velocidade_maxima_extraida(self):
-        html = _linha_relatorio(
-            'HENRIQUE - FJU-4E83 - HB20S',
-            '10-08-2026 04:55:00', '16-08-2026 23:15:31', '10 Km',
-            vel_max='146 KM',
-        )
-        dados = rg.parsear_relatorio_html(html)
-        assert dados['velocidade_maxima'] == 146.0
+        assert self._parse(_historico(vel='140 km/h'))['velocidade_maxima'] == 140.0
 
-    def test_tempo_de_deslocamento_convertido_em_minutos(self):
-        html = _linha_relatorio(
-            'HENRIQUE - FJU-4E83 - HB20S',
-            '10-08-2026 04:55:00', '16-08-2026 23:15:31', '10 Km',
-            tempo_desloc='2h 30min 45s',
-        )
-        dados = rg.parsear_relatorio_html(html)
-        assert dados['tempo_em_movimento_minutos'] == 2 * 60 + 30 + 1  # 45s arredonda p/ 1min
+    def test_tempo_em_movimento_convertido_em_minutos(self):
+        assert self._parse(_historico(move='5h 40min'))['tempo_em_movimento_minutos'] == 340
 
-    def test_datas_convertidas_para_formato_do_banco(self):
-        html = _linha_relatorio(
-            'HENRIQUE - FJU-4E83 - HB20S',
-            '10-08-2026 04:55:00', '16-08-2026 23:15:31', '10 Km',
-        )
-        dados = rg.parsear_relatorio_html(html)
-        assert dados['periodo_inicio'] == '2026-08-10 04:55'
-        assert dados['periodo_fim'] == '2026-08-16 23:15'
+    def test_tempo_so_em_minutos(self):
+        assert self._parse(_historico(move='59min'))['tempo_em_movimento_minutos'] == 59
 
-    def test_retorna_none_quando_tipo_de_relatorio_nao_bate(self):
-        html = '<html><body>Tipo de relatório: Rotas</body></html>'
-        assert rg.parsear_relatorio_html(html) is None
+    def test_periodo_e_a_janela_pedida(self):
+        dados = self._parse(_historico())
+        assert dados['periodo_inicio'] == '2026-12-13 08:00'
+        assert dados['periodo_fim'] == '2026-12-14 08:00'
 
-    def test_retorna_none_sem_tbody(self):
-        html = '<html><body>Informações gerais (resumo) mas sem tabela</body></html>'
-        assert rg.parsear_relatorio_html(html) is None
+    def test_retorna_none_sem_distance_sum(self):
+        assert self._parse({'message': ''}) is None
 
-    def test_retorna_none_com_linha_incompleta(self):
-        html = '''<html><body>Informações gerais (resumo)
-        <table><tbody><tr><td>só uma célula</td></tr></tbody></table>
-        </body></html>'''
-        assert rg.parsear_relatorio_html(html) is None
-
-    def test_dispositivo_sem_todas_as_partes_nao_quebra(self):
-        html = _linha_relatorio('SÓ_UM_NOME', '10-08-2026 04:55:00',
-                                 '16-08-2026 23:15:31', '10 Km')
-        dados = rg.parsear_relatorio_html(html)
-        assert dados['motorista'] == 'SÓ_UM_NOME'
-        assert dados['placa'] is None
-        assert dados['apelido'] is None
-
-    def test_data_invalida_vira_none_em_vez_de_quebrar(self):
-        html = _linha_relatorio('HENRIQUE - FJU-4E83 - HB20S', 'não-é-uma-data',
-                                 '16-08-2026 23:15:31', '10 Km')
-        dados = rg.parsear_relatorio_html(html)
-        assert dados['periodo_inicio'] is None
-        assert dados['periodo_fim'] == '2026-08-16 23:15'
+    def test_retorna_none_se_nao_for_dict(self):
+        assert self._parse([]) is None
 
 
 class TestPeriodoUltimas24h:
@@ -152,9 +91,14 @@ class TestPeriodoUltimaSemana:
 
 
 class FakeResponse:
-    def __init__(self, text='', status_code=200):
-        self.text = text
+    def __init__(self, payload=None, status_code=200):
+        self._payload = payload
         self.status_code = status_code
+
+    def json(self):
+        if self._payload is None:
+            raise ValueError('sem JSON')
+        return self._payload
 
     def raise_for_status(self):
         if self.status_code >= 400:
@@ -164,57 +108,50 @@ class FakeResponse:
 class FakeSession:
     """Substitui requests.Session nos testes, sem tocar a rede."""
 
-    def __init__(self, login_html='', report_html='', login_status=302):
-        self.cookies = {'XSRF-TOKEN': 'token%3Dabc'}
+    def __init__(self, login_resp=None, history_resp=None):
         self.headers = {}
-        self._login_html = login_html
-        self._report_html = report_html
-        self._login_status = login_status
+        self._login_resp = login_resp or FakeResponse({'status': 1, 'user_api_hash': 'hash123'})
+        self._history_resp = history_resp or FakeResponse(_historico())
         self.calls = []
 
-    def get(self, url):
-        self.calls.append(('GET', url))
-        return FakeResponse(self._login_html, 200)
+    def post(self, url, headers=None, data=None):
+        self.calls.append(('POST', url, data))
+        return self._login_resp
 
-    def post(self, url, headers=None, files=None):
-        self.calls.append(('POST', url, headers, files))
-        if 'authentication/store' in url:
-            return FakeResponse('', self._login_status)
-        return FakeResponse(self._report_html, 200)
+    def get(self, url, headers=None, params=None):
+        self.calls.append(('GET', url, params))
+        return self._history_resp
 
 
 class TestLogin:
-    def test_extrai_csrf_token_e_poe_credenciais_no_post(self, monkeypatch):
+    def test_envia_credenciais_e_devolve_user_api_hash(self, monkeypatch):
         monkeypatch.setenv('SITE_EMAIL', 'user@example.com')
         monkeypatch.setenv('SITE_PASSWORD', 'segredo')
-        login_html = '<script>window.setup={"csrf_token":"tok123","version":"4"}</script>'
-        session = FakeSession(login_html=login_html)
+        session = FakeSession()
 
         token = rg.login(session)
 
-        assert token == 'tok123'
-        metodo, url, headers, files = session.calls[1]
-        assert url.endswith('/ui/authentication/store')
-        assert files['identifier'] == (None, 'user@example.com')
-        assert files['password'] == (None, 'segredo')
-        assert files['_token'] == (None, 'tok123')
+        assert token == 'hash123'
+        metodo, url, data = session.calls[0]
+        assert url.endswith('/api/login')
+        assert data == {'email': 'user@example.com', 'password': 'segredo'}
 
-    def test_sem_csrf_token_na_pagina_levanta_erro(self, monkeypatch):
-        monkeypatch.setenv('SITE_EMAIL', 'user@example.com')
-        monkeypatch.setenv('SITE_PASSWORD', 'segredo')
-        session = FakeSession(login_html='<html>sem token nenhum</html>')
-
-        try:
-            rg.login(session)
-            assert False, 'deveria ter levantado RuntimeError'
-        except RuntimeError:
-            pass
-
-    def test_login_com_status_de_erro_levanta_excecao(self, monkeypatch):
+    def test_senha_errada_levanta_erro(self, monkeypatch):
         monkeypatch.setenv('SITE_EMAIL', 'user@example.com')
         monkeypatch.setenv('SITE_PASSWORD', 'errada')
-        login_html = '<script>window.setup={"csrf_token":"tok123"}</script>'
-        session = FakeSession(login_html=login_html, login_status=422)
+        session = FakeSession(login_resp=FakeResponse(
+            {'status': 0, 'message': 'E-mail ou senha incorretos.'}, 401))
+
+        try:
+            rg.login(session)
+            assert False, 'deveria ter levantado RuntimeError'
+        except RuntimeError as exc:
+            assert 'incorretos' in str(exc)
+
+    def test_resposta_sem_json_levanta_erro(self, monkeypatch):
+        monkeypatch.setenv('SITE_EMAIL', 'user@example.com')
+        monkeypatch.setenv('SITE_PASSWORD', 'segredo')
+        session = FakeSession(login_resp=FakeResponse(None, 500))
 
         try:
             rg.login(session)
@@ -223,18 +160,32 @@ class TestLogin:
             pass
 
 
-class TestGerarRelatorioHtml:
-    def test_envia_device_id_e_tipo_corretos(self):
-        session = FakeSession(report_html='<html>relatorio</html>')
+class TestBuscarHistorico:
+    def test_envia_device_id_e_periodo_separados_em_data_e_hora(self):
+        session = FakeSession()
 
-        resultado = rg.gerar_relatorio_html(session, 'tok123', 22633,
-                                             '2026-08-16 08:00', '2026-08-17 08:00')
+        resultado = rg.buscar_historico(session, 'hash123', 7837,
+                                        '2026-12-13 08:00', '2026-12-14 08:00')
 
-        assert resultado == '<html>relatorio</html>'
-        metodo, url, headers, files = session.calls[0]
-        assert url.endswith('/ui/report')
-        assert files['selected_devices[]'] == (None, 'id;true;22633')
-        assert files['type'] == (None, rg.TYPE_INFORMACOES_GERAIS_RESUMO)
-        assert files['datetime_from'] == (None, '2026-08-16 08:00')
-        assert files['datetime_to'] == (None, '2026-08-17 08:00')
-        assert files['_token'] == (None, 'tok123')
+        assert resultado['distance_sum'] == '327.85 km'
+        metodo, url, params = session.calls[0]
+        assert url.endswith('/api/get_history')
+        assert params['user_api_hash'] == 'hash123'
+        assert params['device_id'] == 7837
+        assert (params['from_date'], params['from_time']) == ('2026-12-13', '08:00')
+        assert (params['to_date'], params['to_time']) == ('2026-12-14', '08:00')
+
+    def test_token_recusado_levanta_erro(self):
+        session = FakeSession(history_resp=FakeResponse({'status': 0, 'message': 'unauthorized'}, 401))
+        try:
+            rg.buscar_historico(session, 'x', 7837, '2026-12-13 08:00', '2026-12-14 08:00')
+            assert False, 'deveria ter levantado RuntimeError'
+        except RuntimeError:
+            pass
+
+    def test_buscar_resumo_combina_busca_e_parse(self):
+        session = FakeSession()
+        dados = rg.buscar_resumo(session, 'hash123', CARRO_CFG,
+                                 '2026-12-13 08:00', '2026-12-14 08:00')
+        assert dados['placa'] == 'FJU-4E83'
+        assert dados['km_rodados'] == 327.85

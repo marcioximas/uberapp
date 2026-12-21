@@ -436,3 +436,26 @@ def test_parcelas_ate_mes_passado_sao_pagas_pelos_carros(auth_client, db):
     aportes = PartnerContributionOccurrence.query.all()
     assert [a.recurring_occurrence_id for a in aportes] == [dez.id]
     assert aportes[0].partner == "Henrique"
+
+
+def test_conta_fixa_a_pagar_nao_gera_aporte(auth_client, db):
+    car = Car(plate="ABC1D23", model="Onix")
+    db.session.add(car)
+    db.session.commit()
+    resp = auth_client.post(
+        f"/carros/{car.id}/contas-fixas/novo",
+        data={
+            "name": "IPVA", "amount": "900.00", "paid_by": "A pagar", "type": "expense",
+            "frequency": "monthly", "day_of_month": "5", "start_date": "2027-01-01",
+            "installments": "1",
+        },
+        follow_redirects=True,
+    )
+    assert resp.status_code == 200
+    item = RecurringItem.query.filter_by(name="IPVA").one()
+    assert item.paid_by == "A pagar"
+
+    auth_client.get("/financeiro/mes-a-mes?ano=2027&mes=1")
+    ocorrencia = RecurringOccurrence.query.one()
+    auth_client.post(f"/financeiro/ocorrencias/{ocorrencia.id}/confirmar")
+    assert PartnerContributionOccurrence.query.count() == 0

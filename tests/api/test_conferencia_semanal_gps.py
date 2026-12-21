@@ -51,28 +51,15 @@ class TestKmRegistradoPeriodo:
 
 
 class TestProcessar:
-    def _html_para(self, placa, apelido, km):
-        return f'''<html><body>Tipo de relatório: Informações gerais (resumo)
-        <table><tbody><tr>
-          <td>HENRIQUE - {placa} - {apelido}</td>
-          <td>16-08-2026 08:00:00</td>
-          <td>23-08-2026 08:00:00</td>
-          <td>{km} Km</td>
-          <td>1h 0min 0s</td>
-          <td>23h 0min 0s</td>
-          <td>80 KM</td>
-        </tr></tbody></table>
-        </body></html>'''
-
     def _preparar(self, monkeypatch, device_id=222, km_rastreador='300'):
         monkeypatch.setattr(cs, 'CARROS_MONITORADOS', [
             {'placa': 'FTE-7D54', 'device_id': device_id},
         ])
         monkeypatch.setattr(cs, 'login', lambda session: 'tok123')
         monkeypatch.setattr(
-            cs, 'gerar_relatorio_html',
-            lambda session, token, dev_id, dfrom, dto: self._html_para(
-                'FTE-7D54', 'VOYAGE', km_rastreador),
+            cs, 'buscar_resumo',
+            lambda session, token, cfg, dfrom, dto: {
+                'placa': cfg['placa'], 'apelido': 'VOYAGE', 'km_rodados': float(km_rastreador)},
         )
         monkeypatch.setattr(
             cs, 'periodo_ultima_semana',

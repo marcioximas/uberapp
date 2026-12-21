@@ -1,10 +1,13 @@
 """
-Gera diariamente (via GitHub Actions) o relatório "Informações gerais (resumo)"
-de cada carro direto na API do site de rastreamento (Rastreamento BSB / MyBSB),
-buscando desde o fim da última janela gravada (ou as últimas 24 horas na
-primeira execução), e grava uma GPSReading já confirmada
-(vem da API do rastreador, não de IA lendo um print — não precisa de revisão
-humana como o fluxo de upload manual).
+Gera diariamente (via GitHub Actions) o resumo de KM rodado de cada carro
+direto na API do site de rastreamento (Rastreamento BSB / MyBSB — plataforma
+monitoramento.mybsb.com.br), buscando desde o fim da última janela gravada
+(ou as últimas 24 horas na primeira execução), e grava uma GPSReading já
+confirmada (vem da API do rastreador, não de IA lendo um print — não precisa
+de revisão humana como o fluxo de upload manual).
+
+O login pela página web tem captcha (Cloudflare Turnstile); por isso usa-se a
+API do app de celular (/api/login + /api/get_history), que não tem.
 
 Variáveis de ambiente esperadas:
   SITE_EMAIL     - e-mail de login do site de rastreamento
@@ -14,27 +17,26 @@ import os
 import re
 import sys
 from datetime import date, datetime, timedelta
-from urllib.parse import unquote
 
 import requests
 
 from extensions import db
 from models import Car, GPSReading
 
-BASE_URL = 'https://mybsb.rastreamentobsb.com.br'
+BASE_URL = 'https://monitoramento.mybsb.com.br'
+API_URL = f'{BASE_URL}/api'
 TZ_SP = 'America/Sao_Paulo'
 
-# Carros monitorados: placa (como aparece no site) -> id do rastreador na plataforma.
-# Descoberto em /ui/payload/select/report/object-grouped. Se a frota mudar,
+# Carros monitorados: placa e apelido (como aparecem no site) -> id do
+# rastreador na plataforma. Descoberto em /api/get_devices. Se a frota mudar,
 # atualize aqui (ou troque por uma consulta dinâmica a esse endpoint).
 CARROS_MONITORADOS = [
-    {'placa': 'FJU-4E83', 'device_id': 22633},  # HB20S
-    {'placa': 'FTE-7D54', 'device_id': 14892},  # Voyage
-    {'placa': 'GHV-7A82', 'device_id': 14874},  # Gol
-    {'placa': 'SGU-6H82', 'device_id': 20115},  # 208
+    {'placa': 'FJU-4E83', 'apelido': 'HB20S', 'device_id': 7837},
+    {'placa': 'FTE-7D54', 'apelido': 'VOYAGE', 'device_id': 7838},
+    {'placa': 'GHV-7A82', 'apelido': 'GOL', 'device_id': 7839},
+    {'placa': 'SGU-6H82', 'apelido': '208', 'device_id': 7841},
+    {'placa': 'TUZ-7J71', 'apelido': '208', 'device_id': 7842},
 ]
-
-TYPE_INFORMACOES_GERAIS_RESUMO = '2'
 
 
 def _agora_brasilia():
@@ -62,66 +64,70 @@ def periodo_ultima_semana():
 
 
 def login(session):
-    resp = session.get(f'{BASE_URL}/ui/auth/login')
+    """Faz login na API e devolve o user_api_hash usado nas demais chamadas."""
+    resp = session.post(
+        f'{API_URL}/login',
+        headers={'Accept': 'application/json'},
+        data={'email': os.environ['SITE_EMAIL'], 'password': os.environ['SITE_PASSWORD']},
+    )
+    try:
+        dados = resp.json()
+    except ValueError:
+        raise RuntimeError(f'Falha no login: HTTP {resp.status_code} (resposta não é JSON)')
+    if resp.status_code != 200 or dados.get('status') != 1 or not dados.get('user_api_hash'):
+        raise RuntimeError(f"Falha no login: HTTP {resp.status_code} - {dados.get('message')}")
+    return dados['user_api_hash']
+
+
+def buscar_historico(session, token, device_id, datetime_from, datetime_to):
+    """Chama /api/get_history do rastreador para o período ('YYYY-MM-DD HH:MM')
+    e devolve o JSON (distance_sum, move_duration, top_speed, hodometro, ...)."""
+    data_de, hora_de = datetime_from.split(' ')
+    data_ate, hora_ate = datetime_to.split(' ')
+    resp = session.get(
+        f'{API_URL}/get_history',
+        headers={'Accept': 'application/json'},
+        params={
+            'user_api_hash': token,
+            'lang': 'pt',
+            'device_id': device_id,
+            'from_date': data_de,
+            'from_time': hora_de,
+            'to_date': data_ate,
+            'to_time': hora_ate,
+        },
+    )
+    if resp.status_code == 401:
+        raise RuntimeError('API do rastreador recusou o token (HTTP 401).')
+    if resp.status_code == 404:
+        raise RuntimeError(f'Rastreador {device_id} não encontrado na API (HTTP 404).')
     resp.raise_for_status()
-    m = re.search(r'"csrf_token":"([^"]+)"', resp.text)
-    if not m:
-        raise RuntimeError('Não achei o csrf_token na página de login.')
-    csrf_token = m.group(1)
-
-    xsrf = unquote(session.cookies.get('XSRF-TOKEN', ''))
-    headers = {
-        'X-XSRF-TOKEN': xsrf,
-        'X-Requested-With': 'XMLHttpRequest',
-        'Accept': 'application/json, text/plain, */*',
-        'Referer': f'{BASE_URL}/ui/auth/login',
-    }
-    fields = {
-        '_token': (None, csrf_token),
-        'identifier': (None, os.environ['SITE_EMAIL']),
-        'password': (None, os.environ['SITE_PASSWORD']),
-        'remember_me': (None, '1'),
-        '_method': (None, 'post'),
-    }
-    resp = session.post(f'{BASE_URL}/ui/authentication/store', headers=headers, files=fields)
-    if resp.status_code not in (200, 302):
-        raise RuntimeError(f'Falha no login: HTTP {resp.status_code}')
-    return csrf_token
+    return resp.json()
 
 
-def gerar_relatorio_html(session, csrf_token, device_id, datetime_from, datetime_to):
-    xsrf = unquote(session.cookies.get('XSRF-TOKEN', ''))
-    headers = {
-        'X-XSRF-TOKEN': xsrf,
-        'X-Requested-With': 'XMLHttpRequest',
-        'Accept': 'application/json, text/plain, */*',
-        'Referer': f'{BASE_URL}/ui/map/reports/report',
+def parsear_historico(historico, carro_cfg, datetime_from, datetime_to):
+    """Converte o JSON do get_history no mesmo formato de dados usado para
+    gravar a leitura. Placa/apelido vêm da configuração (a API não os devolve
+    no histórico); o período é a janela pedida."""
+    if not isinstance(historico, dict) or 'distance_sum' not in historico:
+        return None
+    return {
+        'motorista': None,
+        'placa': carro_cfg.get('placa'),
+        'apelido': carro_cfg.get('apelido'),
+        'periodo_inicio': datetime_from,
+        'periodo_fim': datetime_to,
+        'km_rodados': _parse_num(historico.get('distance_sum')),
+        'tempo_em_movimento_minutos': _parse_duracao_minutos(historico.get('move_duration')),
+        'velocidade_maxima': _parse_num(historico.get('top_speed')),
     }
-    fields = {
-        '_token': (None, csrf_token),
-        'title': (None, ''),
-        'type': (None, TYPE_INFORMACOES_GERAIS_RESUMO),
-        'format': (None, 'html'),
-        'datetime_from': (None, datetime_from),
-        'datetime_to': (None, datetime_to),
-        'period_weekdays[]': (None, ''),
-        'selected_devices[]': (None, f'id;true;{device_id}'),
-        'speed_limit': (None, ''),
-        'skip_blank_results': (None, '0'),
-        'send_to_email[]': (None, ''),
-        'daily': (None, '0'),
-        'daily_time': (None, ''),
-        'weekly': (None, '0'),
-        'weekly_time': (None, ''),
-        'monthly': (None, '0'),
-        'monthly_time': (None, ''),
-        '_method': (None, 'put'),
-        'generate': (None, '1'),
-        'id': (None, ''),
-    }
-    resp = session.post(f'{BASE_URL}/ui/report', headers=headers, files=fields)
-    resp.raise_for_status()
-    return resp.text
+
+
+def buscar_resumo(session, token, carro_cfg, datetime_from, datetime_to):
+    """Busca e converte o resumo do período de um carro (ou None se não der)."""
+    historico = buscar_historico(session, token, carro_cfg['device_id'],
+                                 datetime_from, datetime_to)
+    return parsear_historico(historico, carro_cfg, datetime_from, datetime_to)
 
 
 def _parse_num(texto):
@@ -129,13 +135,6 @@ def _parse_num(texto):
     # separador de milhar — só troca vírgula por ponto por segurança.
     m = re.search(r'([\d.,]+)', texto or '')
     return float(m.group(1).replace(',', '.')) if m else None
-
-
-def _parse_data(texto):
-    try:
-        return datetime.strptime(texto, '%d-%m-%Y %H:%M:%S').strftime('%Y-%m-%d %H:%M')
-    except (ValueError, TypeError):
-        return None
 
 
 def _parse_duracao_minutos(texto):
@@ -155,38 +154,6 @@ def _parse_duracao_minutos(texto):
     if s:
         total += round(int(s.group(1)) / 60)
     return total
-
-
-def parsear_relatorio_html(html):
-    """Extrai a única linha de dados do relatório 'Informações gerais (resumo)'."""
-    if 'Informações gerais (resumo)' not in html:
-        return None
-
-    linha = re.search(r'<tbody>(.*?)</tbody>', html, re.S)
-    if not linha:
-        return None
-    celulas = re.findall(r'<td[^>]*>(.*?)</td>', linha.group(1), re.S)
-    celulas = [re.sub(r'\s+', ' ', c).strip() for c in celulas]
-    if len(celulas) < 7:
-        return None
-
-    dispositivo, inicio, fim, distancia, tempo_desloc, tempo_parado, vel_max = celulas[:7]
-
-    partes = [p.strip() for p in dispositivo.split(' - ')]
-    motorista = partes[0] if len(partes) > 0 else None
-    placa = partes[1] if len(partes) > 1 else None
-    apelido = partes[2] if len(partes) > 2 else None
-
-    return {
-        'motorista': motorista,
-        'placa': placa,
-        'apelido': apelido,
-        'periodo_inicio': _parse_data(inicio),
-        'periodo_fim': _parse_data(fim),
-        'km_rodados': _parse_num(distancia),
-        'tempo_em_movimento_minutos': _parse_duracao_minutos(tempo_desloc),
-        'velocidade_maxima': _parse_num(vel_max),
-    }
 
 
 def _normalizar_placa(placa):
@@ -334,7 +301,7 @@ def processar(app):
 
     session = requests.Session()
     session.headers['User-Agent'] = 'uberapp-relatorio-gps/1.0'
-    csrf_token = login(session)
+    token = login(session)
 
     gravados = 0
     falhas = []
@@ -350,9 +317,13 @@ def processar(app):
                     periodo_fim_ultima.strftime('%Y-%m-%d %H:%M')
                     if periodo_fim_ultima else datetime_from_padrao
                 )
-                html = gerar_relatorio_html(session, csrf_token, carro_cfg['device_id'],
-                                             datetime_from, datetime_to)
-                dados = parsear_relatorio_html(html)
+                if datetime_from >= datetime_to:
+                    # Já existe leitura cobrindo até agora (ex.: job disparado de novo
+                    # manualmente logo em seguida): não há período novo pra buscar.
+                    print(f"PULADO (sem período novo desde a última leitura): "
+                          f"placa={carro_cfg['placa']} desde={datetime_from}")
+                    continue
+                dados = buscar_resumo(session, token, carro_cfg, datetime_from, datetime_to)
                 if not dados or not dados.get('placa'):
                     print(f"Não consegui extrair dados para a placa {carro_cfg['placa']}")
                     falhas.append(carro_cfg['placa'])

@@ -26,9 +26,8 @@ from extensions import db
 from models import GPSReading
 from relatorio_gps import (
     CARROS_MONITORADOS,
+    buscar_resumo,
     login,
-    gerar_relatorio_html,
-    parsear_relatorio_html,
     resolver_carro,
 )
 
@@ -49,11 +48,10 @@ def _meses_do_ano_ate(data_limite):
     return meses
 
 
-def _buscar_km_do_periodo(session, csrf_token, device_id, inicio, fim):
+def _buscar_km_do_periodo(session, token, carro_cfg, inicio, fim):
     datetime_from = inicio.strftime('%Y-%m-%d 00:00')
     datetime_to = fim.strftime('%Y-%m-%d 00:00')
-    html = gerar_relatorio_html(session, csrf_token, device_id, datetime_from, datetime_to)
-    dados = parsear_relatorio_html(html)
+    dados = buscar_resumo(session, token, carro_cfg, datetime_from, datetime_to)
     if not dados:
         return 0
     return dados.get('km_rodados') or 0
@@ -64,7 +62,7 @@ def processar(app, aplicar=False):
     session.headers['User-Agent'] = 'uberapp-relatorio-gps/1.0'
 
     with app.app_context():
-        csrf_token = login(session)
+        token = login(session)
 
         for carro_cfg in CARROS_MONITORADOS:
             carro = resolver_carro(carro_cfg['placa'], None)
@@ -93,7 +91,7 @@ def processar(app, aplicar=False):
             try:
                 for ano, mes, inicio, fim in meses:
                     km_delta = _buscar_km_do_periodo(
-                        session, csrf_token, carro_cfg['device_id'], inicio, fim
+                        session, token, carro_cfg, inicio, fim
                     )
                     if km_delta:
                         km_acumulado += km_delta

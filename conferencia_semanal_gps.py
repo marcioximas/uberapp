@@ -19,9 +19,8 @@ import requests
 from models import GPSReading
 from relatorio_gps import (
     CARROS_MONITORADOS,
-    gerar_relatorio_html,
+    buscar_resumo,
     login,
-    parsear_relatorio_html,
     periodo_ultima_semana,
     resolver_carro,
 )
@@ -61,15 +60,13 @@ def processar(app):
 
     session = requests.Session()
     session.headers['User-Agent'] = 'uberapp-conferencia-semanal/1.0'
-    csrf_token = login(session)
+    token = login(session)
 
     divergencias = []
     with app.app_context():
         for carro_cfg in CARROS_MONITORADOS:
             try:
-                html = gerar_relatorio_html(session, csrf_token, carro_cfg['device_id'],
-                                             datetime_from, datetime_to)
-                dados = parsear_relatorio_html(html)
+                dados = buscar_resumo(session, token, carro_cfg, datetime_from, datetime_to)
                 if not dados or not dados.get('placa'):
                     print(f"Não consegui extrair dados para a placa {carro_cfg['placa']}")
                     continue

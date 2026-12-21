@@ -181,18 +181,9 @@ class TestSalvarLeituraAutomatica:
 
 
 class TestProcessar:
-    def _html_para(self, placa, apelido, km):
-        return f'''<html><body>Tipo de relatório: Informações gerais (resumo)
-        <table><tbody><tr>
-          <td>HENRIQUE - {placa} - {apelido}</td>
-          <td>16-08-2026 08:00:00</td>
-          <td>17-08-2026 08:00:00</td>
-          <td>{km} Km</td>
-          <td>1h 0min 0s</td>
-          <td>23h 0min 0s</td>
-          <td>80 KM</td>
-        </tr></tbody></table>
-        </body></html>'''
+    def _historico(self, km):
+        # Recorte do JSON de /api/get_history (placa/apelido vêm de CARROS_MONITORADOS).
+        return {'distance_sum': f'{km} km', 'move_duration': '1h 0min', 'top_speed': '80 km/h'}
 
     def test_grava_todos_os_carros_monitorados(self, app, db, monkeypatch):
         carro_gol = _criar_carro(db, plate='GHV-7A82', model='Gol')
@@ -203,12 +194,12 @@ class TestProcessar:
             {'placa': 'FTE-7D54', 'device_id': 222},
         ])
         htmls = {
-            111: self._html_para('GHV-7A82', 'GOL', '60.7'),
-            222: self._html_para('FTE-7D54', 'VOYAGE', '0.01'),
+            111: self._historico('60.7'),
+            222: self._historico('0.01'),
         }
         monkeypatch.setattr(rg, 'login', lambda session: 'tok123')
         monkeypatch.setattr(
-            rg, 'gerar_relatorio_html',
+            rg, 'buscar_historico',
             lambda session, token, device_id, dfrom, dto: htmls[device_id],
         )
 
@@ -223,8 +214,8 @@ class TestProcessar:
         monkeypatch.setattr(rg, 'CARROS_MONITORADOS', [{'placa': 'FTE-7D54', 'device_id': 222}])
         monkeypatch.setattr(rg, 'login', lambda session: 'tok123')
         monkeypatch.setattr(
-            rg, 'gerar_relatorio_html',
-            lambda session, token, device_id, dfrom, dto: self._html_para('FTE-7D54', 'VOYAGE', '100'),
+            rg, 'buscar_historico',
+            lambda session, token, device_id, dfrom, dto: self._historico('100'),
         )
 
         rg.processar(app)  # 1a execução: baseline + leitura
@@ -248,15 +239,9 @@ class TestProcessar:
         def gerar_relatorio(session, token, device_id, data_inicio, data_fim):
             consultas.append((data_inicio, data_fim))
             km = 100 if len(consultas) == 1 else 40
-            inicio = datetime.strptime(data_inicio, '%Y-%m-%d %H:%M').strftime('%d-%m-%Y %H:%M:%S')
-            fim = datetime.strptime(data_fim, '%Y-%m-%d %H:%M').strftime('%d-%m-%Y %H:%M:%S')
-            return (
-                self._html_para('FTE-7D54', 'VOYAGE', str(km))
-                .replace('16-08-2026 08:00:00', inicio)
-                .replace('17-08-2026 08:00:00', fim)
-            )
+            return self._historico(km)
 
-        monkeypatch.setattr(rg, 'gerar_relatorio_html', gerar_relatorio)
+        monkeypatch.setattr(rg, 'buscar_historico', gerar_relatorio)
 
         rg.processar(app)
         rg.processar(app)
@@ -281,10 +266,10 @@ class TestProcessar:
         def gerar_relatorio_falho(session, token, device_id, dfrom, dto):
             if device_id == 111:
                 raise RuntimeError('falha de rede simulada')
-            return self._html_para('FTE-7D54', 'VOYAGE', '0.01')
+            return self._historico('0.01')
 
         monkeypatch.setattr(rg, 'login', lambda session: 'tok123')
-        monkeypatch.setattr(rg, 'gerar_relatorio_html', gerar_relatorio_falho)
+        monkeypatch.setattr(rg, 'buscar_historico', gerar_relatorio_falho)
 
         rg.processar(app)  # não deve levantar exceção
 
@@ -297,8 +282,8 @@ class TestProcessar:
         ])
         monkeypatch.setattr(rg, 'login', lambda session: 'tok123')
         monkeypatch.setattr(
-            rg, 'gerar_relatorio_html',
-            lambda session, token, device_id, dfrom, dto: self._html_para('ZZZ-0000', 'DESCONHECIDO', '5'),
+            rg, 'buscar_historico',
+            lambda session, token, device_id, dfrom, dto: self._historico('5'),
         )
 
         rg.processar(app)  # não deve levantar exceção mesmo sem nenhum carro no banco

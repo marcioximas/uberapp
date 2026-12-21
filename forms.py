@@ -176,6 +176,7 @@ class RecurringItemForm(FlaskForm):
         "Pago por",
         choices=[
             ("", "Selecione"),
+            ("A pagar", "A pagar"),
             ("Carros", "Carros"),
             ("Ximas", "Ximas"),
             ("Henrique", "Henrique"),

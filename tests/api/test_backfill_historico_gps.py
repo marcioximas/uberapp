@@ -38,28 +38,14 @@ class TestMesesDoAnoAte:
 
 
 class TestProcessar:
-    def _html_para(self, placa, apelido, km, inicio, fim):
-        return f'''<html><body>Tipo de relatório: Informações gerais (resumo)
-        <table><tbody><tr>
-          <td>HENRIQUE - {placa} - {apelido}</td>
-          <td>{inicio}</td>
-          <td>{fim}</td>
-          <td>{km} Km</td>
-          <td>1h 0min 0s</td>
-          <td>23h 0min 0s</td>
-          <td>80 KM</td>
-        </tr></tbody></table>
-        </body></html>'''
-
     def _mock_relatorio_por_mes(self, monkeypatch, km_por_mes):
         """km_por_mes: dict {'YYYY-MM': km}. Devolve o km do mês de
         datetime_from, ou '0' se não estiver no dict."""
-        def fake(session, token, device_id, datetime_from, datetime_to):
+        def fake(session, token, carro_cfg, datetime_from, datetime_to):
             chave = datetime_from[:7]
-            km = km_por_mes.get(chave, 0)
-            return self._html_para('GHV-7A82', 'GOL', km, '01-01-2026 00:00:00', '01-02-2026 00:00:00')
+            return {'placa': carro_cfg['placa'], 'km_rodados': float(km_por_mes.get(chave, 0))}
         monkeypatch.setattr(bh, 'login', lambda session: 'tok123')
-        monkeypatch.setattr(bh, 'gerar_relatorio_html', fake)
+        monkeypatch.setattr(bh, 'buscar_resumo', fake)
         monkeypatch.setattr(bh, 'CARROS_MONITORADOS', [{'placa': 'GHV-7A82', 'device_id': 111}])
 
     def test_simulacao_nao_grava_nada(self, app, db, monkeypatch):
@@ -120,7 +106,7 @@ class TestProcessar:
 
     def test_placa_nao_cadastrada_e_pulada_sem_quebrar(self, app, db, monkeypatch):
         monkeypatch.setattr(bh, 'login', lambda session: 'tok123')
-        monkeypatch.setattr(bh, 'gerar_relatorio_html', lambda *a, **k: '<html></html>')
+        monkeypatch.setattr(bh, 'buscar_resumo', lambda *a, **k: None)
         monkeypatch.setattr(bh, 'CARROS_MONITORADOS', [{'placa': 'ZZZ-0000', 'device_id': 333}])
 
         bh.processar(app, aplicar=True)  # não deve levantar exceção
