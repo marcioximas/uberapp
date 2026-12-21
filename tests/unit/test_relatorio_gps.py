@@ -75,6 +75,38 @@ class TestPeriodoUltimas24h:
         assert abs((agora_utc_naive - fim).total_seconds()) < 6 * 3600
 
 
+class TestDividirEmJanelasDiarias:
+    def test_janela_de_24h_fica_inteira(self):
+        assert rg.dividir_em_janelas_diarias('2026-12-20 08:00', '2026-12-21 08:00') == [
+            ('2026-12-20 08:00', '2026-12-21 08:00'),
+        ]
+
+    def test_janela_curta_fica_inteira(self):
+        assert rg.dividir_em_janelas_diarias('2026-12-21 07:00', '2026-12-21 08:00') == [
+            ('2026-12-21 07:00', '2026-12-21 08:00'),
+        ]
+
+    def test_lacuna_de_varios_dias_vira_janelas_de_24h_ate_o_fim(self):
+        assert rg.dividir_em_janelas_diarias('2026-12-17 05:00', '2026-12-20 08:00') == [
+            ('2026-12-17 05:00', '2026-12-17 08:00'),
+            ('2026-12-17 08:00', '2026-12-18 08:00'),
+            ('2026-12-18 08:00', '2026-12-19 08:00'),
+            ('2026-12-19 08:00', '2026-12-20 08:00'),
+        ]
+
+    def test_sobra_menor_que_2h_vai_pra_primeira_janela(self):
+        assert rg.dividir_em_janelas_diarias('2026-12-18 07:30', '2026-12-20 08:00') == [
+            ('2026-12-18 07:30', '2026-12-19 08:00'),
+            ('2026-12-19 08:00', '2026-12-20 08:00'),
+        ]
+
+    def test_janelas_sao_contiguas_e_cobrem_o_periodo(self):
+        janelas = rg.dividir_em_janelas_diarias('2026-12-10 08:04', '2026-12-21 11:46')
+        assert janelas[0][0] == '2026-12-10 08:04'
+        assert janelas[-1][1] == '2026-12-21 11:46'
+        assert all(a[1] == b[0] for a, b in zip(janelas, janelas[1:]))
+
+
 class TestPeriodoUltimaSemana:
     def test_intervalo_tem_exatamente_7_dias(self):
         inicio_str, fim_str = rg.periodo_ultima_semana()

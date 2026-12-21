@@ -56,6 +56,27 @@ def periodo_ultimas_24h():
     return inicio.strftime(fmt), agora.strftime(fmt)
 
 
+def dividir_em_janelas_diarias(datetime_from, datetime_to):
+    """Quebra o período ('YYYY-MM-DD HH:MM') em janelas de 24h que terminam no
+    horário de datetime_to, da mais antiga pra mais recente.
+
+    A API do rastreador conta KM a menos em janelas longas (numa lacuna de 11
+    dias o SGU-6H82 veio com ~900 km a menos que a soma dia a dia), então,
+    quando a rotina diária fica dias sem rodar, cada dia é buscado separado.
+    Uma sobra menor que 2h no início é anexada à primeira janela, pra não
+    gerar uma leitura minúscula."""
+    fmt = '%Y-%m-%d %H:%M'
+    inicio = datetime.strptime(datetime_from, fmt)
+    fim = datetime.strptime(datetime_to, fmt)
+    bordas = [fim]
+    while bordas[0] - timedelta(hours=24) > inicio:
+        bordas.insert(0, bordas[0] - timedelta(hours=24))
+    if len(bordas) > 1 and bordas[0] - inicio < timedelta(hours=2):
+        bordas.pop(0)
+    bordas.insert(0, inicio)
+    return [(a.strftime(fmt), b.strftime(fmt)) for a, b in zip(bordas, bordas[1:])]
+
+
 def periodo_ultima_semana():
     agora = _agora_brasilia()
     inicio = agora - timedelta(days=7)
@@ -323,28 +344,31 @@ def processar(app):
                     print(f"PULADO (sem período novo desde a última leitura): "
                           f"placa={carro_cfg['placa']} desde={datetime_from}")
                     continue
-                dados = buscar_resumo(session, token, carro_cfg, datetime_from, datetime_to)
-                if not dados or not dados.get('placa'):
-                    print(f"Não consegui extrair dados para a placa {carro_cfg['placa']}")
-                    falhas.append(carro_cfg['placa'])
-                    continue
+                # Janelas gravadas em ordem: se uma falhar no meio, as anteriores
+                # ficam salvas e a próxima execução retoma do fim da última.
+                for janela_de, janela_ate in dividir_em_janelas_diarias(datetime_from, datetime_to):
+                    dados = buscar_resumo(session, token, carro_cfg, janela_de, janela_ate)
+                    if not dados or not dados.get('placa'):
+                        print(f"Não consegui extrair dados para a placa {carro_cfg['placa']}")
+                        falhas.append(carro_cfg['placa'])
+                        break
 
-                carro = resolver_carro(dados.get('placa'), dados.get('apelido'))
-                if carro is None:
-                    print(f"Carro não encontrado no banco para a placa {dados['placa']}")
-                    falhas.append(dados['placa'])
-                    continue
+                    carro = resolver_carro(dados.get('placa'), dados.get('apelido'))
+                    if carro is None:
+                        print(f"Carro não encontrado no banco para a placa {dados['placa']}")
+                        falhas.append(dados['placa'])
+                        break
 
-                leitura = salvar_leitura_automatica(dados, carro)
-                if leitura is None:
-                    print(f"PULADO (período sobreposto à última leitura automática): "
-                          f"placa={dados['placa']} periodo={dados.get('periodo_inicio')} "
+                    leitura = salvar_leitura_automatica(dados, carro)
+                    if leitura is None:
+                        print(f"PULADO (período sobreposto à última leitura automática): "
+                              f"placa={dados['placa']} periodo={dados.get('periodo_inicio')} "
+                              f"-> {dados.get('periodo_fim')}")
+                        continue
+                    gravados += 1
+                    print(f"OK: placa={dados['placa']} km_rodados={dados.get('km_rodados', 0):.2f} "
+                          f"km_atual={carro.current_km:.2f} periodo={dados.get('periodo_inicio')} "
                           f"-> {dados.get('periodo_fim')}")
-                    continue
-                gravados += 1
-                print(f"OK: placa={dados['placa']} km_rodados={dados.get('km_rodados', 0):.2f} "
-                      f"km_atual={carro.current_km:.2f} periodo={dados.get('periodo_inicio')} "
-                      f"-> {dados.get('periodo_fim')}")
             except Exception as exc:
                 # Um carro falhar (rede, sessão, etc.) não deve impedir os demais,
                 # mas precisa deixar o job vermelho (ver sys.exit abaixo) — senão a

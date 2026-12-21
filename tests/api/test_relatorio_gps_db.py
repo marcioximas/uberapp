@@ -254,6 +254,40 @@ class TestProcessar:
         db.session.refresh(carro)
         assert carro.current_km == 140
 
+    def test_lacuna_de_varios_dias_e_buscada_e_gravada_dia_a_dia(self, app, db, monkeypatch):
+        carro = _criar_carro(db, plate='FTE-7D54', model='Voyage')
+        monkeypatch.setattr(rg, 'CARROS_MONITORADOS', [{'placa': 'FTE-7D54', 'device_id': 222}])
+        periodos = iter([
+            ('2026-08-16 08:00', '2026-08-17 08:00'),
+            ('2026-08-19 08:00', '2026-08-20 08:00'),  # job ficou 2 dias sem rodar
+        ])
+        monkeypatch.setattr(rg, 'periodo_ultimas_24h', lambda: next(periodos))
+        monkeypatch.setattr(rg, 'login', lambda session: 'tok123')
+        consultas = []
+
+        def historico(session, token, device_id, data_inicio, data_fim):
+            consultas.append((data_inicio, data_fim))
+            return self._historico(10 * len(consultas))
+
+        monkeypatch.setattr(rg, 'buscar_historico', historico)
+
+        rg.processar(app)
+        rg.processar(app)
+
+        assert consultas == [
+            ('2026-08-16 08:00', '2026-08-17 08:00'),
+            ('2026-08-17 08:00', '2026-08-18 08:00'),
+            ('2026-08-18 08:00', '2026-08-19 08:00'),
+            ('2026-08-19 08:00', '2026-08-20 08:00'),
+        ]
+        datas = [l.reading_date.isoformat() for l in GPSReading.query.filter(
+            GPSReading.car_id == carro.id,
+            GPSReading.image_filename.notlike('%baseline%'),
+        ).order_by(GPSReading.reading_date)]
+        assert datas == ['2026-08-16', '2026-08-17', '2026-08-18', '2026-08-19']
+        db.session.refresh(carro)
+        assert carro.current_km == 10 + 20 + 30 + 40
+
     def test_falha_em_um_carro_nao_impede_os_outros(self, app, db, monkeypatch):
         carro_gol = _criar_carro(db, plate='GHV-7A82', model='Gol')
         carro_voyage = _criar_carro(db, plate='FTE-7D54', model='Voyage')
