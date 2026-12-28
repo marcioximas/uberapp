@@ -4,6 +4,7 @@ from datetime import date
 
 from extensions import db
 from forms import RentalAgreementForm
+from importador import cancelar_cobrancas_fora_da_vigencia
 from models import Car, Driver, RentalAgreement
 
 agreements_bp = Blueprint("agreements", __name__)
@@ -24,6 +25,7 @@ def new_agreement(car_id):
         if atual:
             atual.end_date = date.today()
             atual.active = False
+            cancelar_cobrancas_fora_da_vigencia()
 
         agreement = RentalAgreement(
             car_id=car.id,
@@ -68,8 +70,14 @@ def edit_agreement(agreement_id):
         agreement.start_date = form.start_date.data
         agreement.reliability_pct = form.reliability_pct.data or 100
         agreement.notes = form.notes.data
+        if form.end_date.data:
+            agreement.end_date = form.end_date.data
+            agreement.active = False
+        removidas = cancelar_cobrancas_fora_da_vigencia()
         db.session.commit()
         flash("Contrato atualizado com sucesso.", "success")
+        if removidas:
+            flash(f"{removidas} cobrança(s) sem pagamento fora da vigência removida(s).", "info")
         return redirect(url_for("cars.detail", car_id=agreement.car_id))
 
     return render_template("agreements/form.html", form=form, car=agreement.car, agreement=agreement)
@@ -81,6 +89,7 @@ def end_agreement(agreement_id):
     agreement = RentalAgreement.query.get_or_404(agreement_id)
     agreement.end_date = date.today()
     agreement.active = False
+    cancelar_cobrancas_fora_da_vigencia()
     db.session.commit()
     flash("Contrato encerrado.", "info")
     return redirect(url_for("cars.detail", car_id=agreement.car_id))

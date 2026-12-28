@@ -3,19 +3,23 @@
 import csv
 import io
 import re
-from datetime import date, datetime
+from collections import Counter
+from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
 from openpyxl import load_workbook
 
 from extensions import db
+from identificacao import identificar_motoristas, tem_nome_de_pagador
 from models import (
+    Driver,
     ImportBatch,
     Transaction,
     RentalAgreement,
     ExpectedCharge,
     TOLERANCIA_DIAS,
 )
+from recebimentos import alocar, aplicar_creditos, pagar_contrato
 from recorrencia import gerar_datas_vencimento
 
 # Aliases de nomes de coluna (case/acento-insensível) usados para localizar o cabeçalho real
@@ -200,7 +204,37 @@ def parse_planilha_xlsx(file_stream):
     return linhas_validas, linhas_ignoradas
 
 
+def _chave(data, descricao, valor):
+    return data, _normalizar(descricao or ""), Decimal(valor).quantize(Decimal("0.01"))
+
+
+def _so_linhas_novas(linhas):
+    """Descarta linhas já importadas (mesma data, descrição e valor).
+
+    Compara quantidades: dois lançamentos iguais no mesmo dia continuam sendo dois.
+    """
+    datas = [linha["date"] for linha in linhas]
+    existentes = Counter(
+        _chave(t.transaction_date, t.description, t.amount)
+        for t in Transaction.query.filter(
+            Transaction.transaction_date >= min(datas), Transaction.transaction_date <= max(datas)
+        )
+    )
+    novas = []
+    for linha in linhas:
+        chave = _chave(linha["date"], linha["description"], linha["amount"])
+        if existentes[chave] > 0:
+            existentes[chave] -= 1
+        else:
+            novas.append(linha)
+    return novas
+
+
 def _importar_linhas(linhas, ignoradas, filename, user_id):
+    total = len(linhas)
+    linhas = _so_linhas_novas(linhas)
+    if not linhas:
+        raise ImportadorError("Todas as linhas deste arquivo já foram importadas antes.")
 
     batch = ImportBatch(
         filename=filename,
@@ -208,6 +242,7 @@ def _importar_linhas(linhas, ignoradas, filename, user_id):
         row_count=len(linhas),
         skipped_row_count=ignoradas,
     )
+    batch.repetidas = total - len(linhas)  # só para o aviso na tela, não vai para o banco
     db.session.add(batch)
     db.session.flush()
 
@@ -223,7 +258,8 @@ def _importar_linhas(linhas, ignoradas, filename, user_id):
 
     db.session.commit()
 
-    gerar_cobrancas_esperadas()
+    # Uma semana à frente, para reconhecer quem paga antes do vencimento
+    gerar_cobrancas_esperadas(until_date=date.today() + timedelta(days=7))
     conciliar_transacoes(batch_id=batch.id)
     atualizar_status_cobrancas()
     db.session.commit()
@@ -246,9 +282,38 @@ def importar_planilha_financeira(file_stream, filename, user_id):
     return _importar_linhas(linhas, ignoradas, filename, user_id)
 
 
+def cancelar_cobrancas_fora_da_vigencia():
+    """Remove cobranças sem pagamento anteriores ao início ou posteriores ao fim do contrato.
+
+    Cobranças com algum pagamento (do extrato ou confirmado manualmente) são mantidas.
+    Retorna quantas foram removidas. Não faz commit.
+    """
+    cobrancas = (
+        ExpectedCharge.query.join(RentalAgreement)
+        .filter(
+            db.or_(
+                ExpectedCharge.due_date < RentalAgreement.start_date,
+                db.and_(
+                    RentalAgreement.active.is_(False),
+                    RentalAgreement.end_date.isnot(None),
+                    ExpectedCharge.due_date > RentalAgreement.end_date,
+                ),
+            ),
+            ExpectedCharge.manually_confirmed.is_(False),
+            ExpectedCharge.status != "matched",
+            ~ExpectedCharge.allocations.any(),
+        )
+        .all()
+    )
+    for cobranca in cobrancas:
+        db.session.delete(cobranca)
+    return len(cobrancas)
+
+
 def gerar_cobrancas_esperadas(until_date=None):
     """Gera ExpectedCharge para todo agreement ativo, do start_date até until_date (padrão: hoje)."""
     until_date = until_date or date.today()
+    cancelar_cobrancas_fora_da_vigencia()
 
     for agreement in RentalAgreement.query.filter_by(active=True).all():
         fim = agreement.end_date or until_date
@@ -269,52 +334,59 @@ def gerar_cobrancas_esperadas(until_date=None):
                     )
                 )
     db.session.commit()
+    aplicar_creditos()
+    db.session.commit()
+
+
+def _conciliar_por_valor(transacao):
+    """Sem nome no extrato: casa valor exato e vencimento próximo, se só couber um contrato."""
+    candidatas = [
+        c
+        for c in ExpectedCharge.query.filter(ExpectedCharge.status != "matched").all()
+        if abs((transacao.transaction_date - c.due_date).days) <= TOLERANCIA_DIAS
+        and not c.allocations
+        and transacao.amount in (c.amount_expected, c.agreement.discounted_amount)
+    ]
+    if not candidatas or len({c.rental_agreement_id for c in candidatas}) > 1:
+        return
+
+    # Cadências semanais (7 dias) com tolerância de alguns dias fazem janelas vizinhas se
+    # sobreporem — nesse caso, casa com o vencimento mais próximo, desde que não haja empate.
+    candidatas.sort(key=lambda c: abs((transacao.transaction_date - c.due_date).days))
+    distancias = [abs((transacao.transaction_date - c.due_date).days) for c in candidatas]
+    if len(distancias) > 1 and distancias[0] == distancias[1]:
+        return
+    alocar(transacao, candidatas[0], "auto", com_desconto=True)
 
 
 def conciliar_transacoes(batch_id=None):
-    """Faz o matching automático de transações não conciliadas contra cobranças esperadas."""
+    """Usa os recebimentos ainda não conciliados para quitar as cobranças esperadas.
+
+    Com o pagador identificado, quita as cobranças em aberto do contrato dele, da mais
+    antiga para a mais nova (aceita pagamento parcial ou de várias semanas). Se o pagador é
+    desconhecido, ou se cabe em mais de um contrato, fica para vincular manualmente.
+    """
+    drivers = Driver.query.all()
     query = Transaction.query.filter_by(status="unmatched").filter(Transaction.amount > 0)
     if batch_id is not None:
         query = query.filter_by(import_batch_id=batch_id)
 
-    for transacao in query.all():
-        candidatos = (
-            ExpectedCharge.query.join(RentalAgreement)
-            .filter(
-                ExpectedCharge.status.in_(["pending", "late"]),
-                db.or_(
-                    ExpectedCharge.amount_expected == transacao.amount,
-                    RentalAgreement.discounted_amount == transacao.amount,
-                ),
-            )
-            .all()
-        )
-        candidatos = [
-            c
-            for c in candidatos
-            if abs((transacao.transaction_date - c.due_date).days) <= TOLERANCIA_DIAS
-            and c.transaction is None
-        ]
-
-        cobranca = None
-        if len(candidatos) == 1:
-            cobranca = candidatos[0]
-        elif len(candidatos) > 1:
-            # Cadências semanais (7 dias) com tolerância de alguns dias fazem janelas
-            # vizinhas se sobreporem — nesse caso, casa com a data de vencimento mais
-            # próxima, desde que ela seja unicamente a mais próxima (sem empate).
-            candidatos.sort(key=lambda c: abs((transacao.transaction_date - c.due_date).days))
-            menor_distancia = abs((transacao.transaction_date - candidatos[0].due_date).days)
-            proxima_distancia = abs((transacao.transaction_date - candidatos[1].due_date).days)
-            if menor_distancia < proxima_distancia:
-                cobranca = candidatos[0]
-
-        if cobranca is not None:
-            transacao.status = "matched"
-            transacao.matched_expected_charge_id = cobranca.id
-            transacao.matched_car_id = cobranca.agreement.car_id
-            transacao.matched_by = "auto"
-            cobranca.status = "matched"
+    for transacao in query.order_by(Transaction.transaction_date, Transaction.id).all():
+        if transacao.allocations:
+            continue  # sobra de um pagamento já conciliado (ver aplicar_creditos)
+        motoristas = identificar_motoristas(transacao, drivers)
+        if motoristas:
+            contratos = [
+                a
+                for d in motoristas
+                for a in d.rental_agreements
+                if a.start_date <= transacao.transaction_date
+                and any(c.status != "matched" for c in a.expected_charges)
+            ]
+            if len(contratos) == 1:
+                pagar_contrato(transacao, contratos[0])
+        elif not tem_nome_de_pagador(transacao):
+            _conciliar_por_valor(transacao)
 
     db.session.commit()
 

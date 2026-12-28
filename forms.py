@@ -1,3 +1,5 @@
+from datetime import date
+
 from flask_wtf import FlaskForm
 from flask_wtf.file import FileField, FileAllowed, FileRequired
 from wtforms import (
@@ -11,7 +13,7 @@ from wtforms import (
     TextAreaField,
     SubmitField,
 )
-from wtforms.validators import DataRequired, Optional, Length, NumberRange
+from wtforms.validators import DataRequired, Optional, Length, NumberRange, ValidationError
 
 
 class LoginForm(FlaskForm):
@@ -34,6 +36,7 @@ class DriverForm(FlaskForm):
     name = StringField("Nome", validators=[DataRequired(), Length(max=120)])
     phone = StringField("Telefone", validators=[Optional(), Length(max=30)])
     document = StringField("CPF", validators=[Optional(), Length(max=20)])
+    payer_names = StringField("Pagadores alternativos", validators=[Optional(), Length(max=255)])
     submit = SubmitField("Salvar")
 
 
@@ -67,6 +70,9 @@ class RentalAgreementForm(FlaskForm):
         "Dia do mês (aluguel mensal)", validators=[Optional(), NumberRange(min=1, max=28)]
     )
     start_date = DateField("Início da vigência", validators=[DataRequired()])
+    end_date = DateField(
+        "Encerrado em (deixe vazio se o contrato continua)", validators=[Optional()]
+    )
     reliability_pct = IntegerField(
         "Confiabilidade de pagamento (%)",
         default=100,
@@ -74,6 +80,12 @@ class RentalAgreementForm(FlaskForm):
     )
     notes = TextAreaField("Observações", validators=[Optional()])
     submit = SubmitField("Salvar contrato")
+
+    def validate_end_date(self, field):
+        if field.data > date.today():
+            raise ValidationError("A data de encerramento não pode ser futura.")
+        if self.start_date.data and field.data < self.start_date.data:
+            raise ValidationError("A data de encerramento não pode ser antes do início.")
 
 
 class CSVUploadForm(FlaskForm):

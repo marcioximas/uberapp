@@ -93,7 +93,7 @@ def enviar_cobranca(expected_charge):
                     "parameters": [
                         {"type": "text", "text": driver.name},
                         {"type": "text", "text": car.plate},
-                        {"type": "text", "text": f"{expected_charge.amount_expected:.2f}"},
+                        {"type": "text", "text": f"{expected_charge.restante:.2f}"},
                         {"type": "text", "text": expected_charge.due_date.strftime("%d/%m/%Y")},
                     ],
                 }

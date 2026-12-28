@@ -20,7 +20,12 @@ def list_drivers():
 def new_driver():
     form = DriverForm()
     if form.validate_on_submit():
-        driver = Driver(name=form.name.data, phone=form.phone.data, document=form.document.data)
+        driver = Driver(
+            name=form.name.data,
+            phone=form.phone.data,
+            document=form.document.data,
+            payer_names=form.payer_names.data,
+        )
         db.session.add(driver)
         db.session.commit()
         flash("Motorista cadastrado com sucesso.", "success")
@@ -37,6 +42,7 @@ def edit_driver(driver_id):
         driver.name = form.name.data
         driver.phone = form.phone.data
         driver.document = form.document.data
+        driver.payer_names = form.payer_names.data
         db.session.commit()
         flash("Motorista atualizado com sucesso.", "success")
         return redirect(url_for("drivers.list_drivers"))

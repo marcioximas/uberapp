@@ -1,11 +1,12 @@
 from datetime import date, timedelta
 
-from models import ExpectedCharge, MaintenanceItem, Transaction
+from models import ExpectedCharge, MaintenanceItem, PaymentAllocation
 
 
-def _charge(due_date, transaction=None, manually_confirmed=False):
+def _charge(due_date, pago=None, manually_confirmed=False):
     c = ExpectedCharge(due_date=due_date, amount_expected=400, manually_confirmed=manually_confirmed)
-    c.transaction = transaction
+    if pago is not None:
+        c.allocations = [PaymentAllocation(amount=pago)]
     return c
 
 
@@ -30,11 +31,20 @@ def test_recompute_status_missing_after_grace_period():
     assert c.status == "missing"
 
 
-def test_recompute_status_matched_when_transaction_linked():
+def test_recompute_status_matched_when_fully_paid():
     hoje = date(2026, 8, 3)
-    c = _charge(due_date=hoje - timedelta(days=40), transaction=Transaction())
+    c = _charge(due_date=hoje - timedelta(days=40), pago=400)
     c.recompute_status(today=hoje)
     assert c.status == "matched"
+
+
+def test_recompute_status_partial_payment_stays_open():
+    hoje = date(2026, 8, 3)
+    c = _charge(due_date=hoje - timedelta(days=10), pago=150)
+    c.recompute_status(today=hoje)
+    assert c.status == "late"
+    assert c.valor_pago == 150
+    assert c.restante == 250
 
 
 def test_recompute_status_matched_when_manually_confirmed_even_if_overdue():

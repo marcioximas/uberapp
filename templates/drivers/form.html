@@ -10,6 +10,7 @@
       {{ render_field(form.name) }}
       {{ render_field(form.phone, placeholder="55DDNNNNNNNNN (com código do país)") }}
       {{ render_field(form.document) }}
+      {{ render_field(form.payer_names, placeholder="Nomes como no extrato, separados por vírgula") }}
       {{ form.submit(class="btn btn-primary") }}
       <a href="{{ url_for('drivers.list_drivers') }}" class="btn btn-outline-secondary">Cancelar</a>
     </form>

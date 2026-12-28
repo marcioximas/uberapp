@@ -11,13 +11,13 @@ from models import (
     Fine,
     GPSReading,
     MaintenanceItem,
-    RentalAgreement,
     RecurringItem,
     RecurringOccurrence,
     AdHocEntry,
 )
 from importador import gerar_cobrancas_esperadas, atualizar_status_cobrancas
 from contas_fixas import gerar_ocorrencias
+from recebimentos import recebido_por_carro
 
 dashboard_bp = Blueprint("dashboard", __name__)
 
@@ -29,17 +29,8 @@ def _margem_por_carro():
 
     margem = defaultdict(Decimal)
 
-    cobrancas = (
-        ExpectedCharge.query.join(RentalAgreement)
-        .filter(
-            ExpectedCharge.status == "matched",
-            ExpectedCharge.due_date >= inicio_mes,
-            ExpectedCharge.due_date < fim_mes,
-        )
-        .all()
-    )
-    for c in cobrancas:
-        margem[c.agreement.car_id] += Decimal(c.amount_expected)
+    for car_id, valor in recebido_por_carro(inicio_mes, fim_mes - timedelta(days=1)).items():
+        margem[car_id] += valor
 
     ocorrencias = (
         RecurringOccurrence.query.join(RecurringItem)

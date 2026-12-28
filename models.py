@@ -1,4 +1,5 @@
 from datetime import datetime, date
+from decimal import Decimal
 
 from flask_login import UserMixin
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -91,6 +92,8 @@ class Driver(db.Model):
     name = db.Column(db.String(120), nullable=False)
     phone = db.Column(db.String(30))
     document = db.Column(db.String(20))
+    payer_names = db.Column(db.String(255))
+    # outras pessoas/contas que pagam por ele, separadas por vírgula (ver identificacao.py)
     active = db.Column(db.Boolean, default=True, nullable=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
@@ -155,14 +158,25 @@ class ExpectedCharge(db.Model):
     confirmed_at = db.Column(db.DateTime)
 
     agreement = db.relationship("RentalAgreement", back_populates="expected_charges")
-    transaction = db.relationship(
-        "Transaction", back_populates="matched_expected_charge", uselist=False
+    allocations = db.relationship(
+        "PaymentAllocation", back_populates="expected_charge", cascade="all, delete-orphan"
     )
     confirmed_by = db.relationship("User")
 
+    @property
+    def valor_pago(self):
+        """Quanto já entrou pelo extrato (não inclui confirmação manual)."""
+        return sum((Decimal(a.amount) for a in self.allocations), Decimal("0"))
+
+    @property
+    def restante(self):
+        """Quanto falta receber, descontando o abatimento por pagamento em dia."""
+        abatido = sum((Decimal(a.discount or 0) for a in self.allocations), Decimal("0"))
+        return max(Decimal(self.amount_expected) - self.valor_pago - abatido, Decimal("0"))
+
     def recompute_status(self, today=None):
         """Atualiza o status com base na data de hoje, se ainda não estiver conciliado."""
-        if self.transaction is not None or self.manually_confirmed:
+        if self.manually_confirmed or self.restante <= 0:
             self.status = "matched"
             return
         today = today or date.today()
@@ -206,17 +220,49 @@ class Transaction(db.Model):
     raw_row = db.Column(db.Text)
     status = db.Column(db.String(15), nullable=False, default="unmatched")
     # "unmatched" | "matched" | "ignored"
-    matched_expected_charge_id = db.Column(db.Integer, db.ForeignKey("expected_charges.id"))
     matched_car_id = db.Column(db.Integer, db.ForeignKey("cars.id"))
     matched_by = db.Column(db.String(10))  # "auto" | "manual"
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     import_batch = db.relationship("ImportBatch", back_populates="transactions")
-    matched_expected_charge = db.relationship("ExpectedCharge", back_populates="transaction")
+    allocations = db.relationship(
+        "PaymentAllocation", back_populates="transaction", cascade="all, delete-orphan"
+    )
     matched_car = db.relationship("Car")
+
+    @property
+    def restante(self):
+        """Quanto deste pagamento ainda não foi usado para quitar cobranças."""
+        usado = sum((Decimal(a.amount) for a in self.allocations), Decimal("0"))
+        return Decimal(self.amount) - usado
 
     def __repr__(self):
         return f"<Transaction {self.transaction_date} {self.amount} {self.status}>"
+
+
+class PaymentAllocation(db.Model):
+    """Parte de um pagamento do extrato usada para quitar (toda ou em parte) uma cobrança."""
+
+    __tablename__ = "payment_allocations"
+    __table_args__ = (
+        db.UniqueConstraint("transaction_id", "expected_charge_id", name="uq_alloc_tx_charge"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    transaction_id = db.Column(db.Integer, db.ForeignKey("transactions.id"), nullable=False)
+    expected_charge_id = db.Column(
+        db.Integer, db.ForeignKey("expected_charges.id"), nullable=False
+    )
+    amount = db.Column(db.Numeric(10, 2), nullable=False)
+    discount = db.Column(db.Numeric(10, 2), nullable=False, default=0)
+    # abatimento por pagar em dia (contrato com valor com desconto)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    transaction = db.relationship("Transaction", back_populates="allocations")
+    expected_charge = db.relationship("ExpectedCharge", back_populates="allocations")
+
+    def __repr__(self):
+        return f"<PaymentAllocation tx={self.transaction_id} charge={self.expected_charge_id} {self.amount}>"
 
 
 class MaintenanceItem(db.Model):

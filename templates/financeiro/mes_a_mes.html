@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "partials/_macros.html" import status_badge %}
+{% from "partials/_macros.html" import status_badge, valor_cobranca %}
 {% block title %}Mês a mês{% endblock %}
 {% block content %}
 {% set nomes_mes = ["", "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"] %}
@@ -82,7 +82,7 @@
         <tr>
           <td>{{ c.due_date.strftime("%d/%m") }}</td>
           <td>{{ c.agreement.driver.name }}</td>
-          <td>R$ {{ "%.2f"|format(c.amount_expected) }}</td>
+          <td>{{ valor_cobranca(c) }}</td>
           <td>{{ status_badge(c.status) }}</td>
           <td>
             {% if c.status != "matched" %}

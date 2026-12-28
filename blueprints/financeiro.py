@@ -35,6 +35,7 @@ from importador import (
 from contas_fixas import gerar_ocorrencias, sincronizar_aporte_automatico
 from recorrencia import data_enesima_parcela, datas_das_parcelas
 from projecao import calcular_projecao, calcular_saldo_atual
+from recebimentos import alocar, desvincular, resumo_devedores
 from whatsapp import enviar_cobranca, WhatsAppError
 
 financeiro_bp = Blueprint("financeiro", __name__, url_prefix="/financeiro")
@@ -56,6 +57,8 @@ def importar():
         msg = f"Importação concluída: {batch.row_count} linhas importadas."
         if batch.skipped_row_count:
             msg += f" {batch.skipped_row_count} linha(s) ignorada(s) por formato inválido."
+        if batch.repetidas:
+            msg += f" {batch.repetidas} linha(s) já importada(s) antes foram puladas."
         flash(msg, "success")
         return redirect(url_for("financeiro.conciliacao"))
 
@@ -92,10 +95,10 @@ def conciliacao():
             (
                 c.id,
                 f"{c.agreement.car.plate} - {c.agreement.driver.name} - "
-                f"R$ {c.amount_expected:.2f}"
+                f"R$ {c.restante:.2f}"
                 + (
                     f" (ou R$ {c.agreement.discounted_amount:.2f} com desconto)"
-                    if c.agreement.discounted_amount
+                    if c.agreement.discounted_amount and not c.allocations
                     else ""
                 )
                 + f" - vence {c.due_date.strftime('%d/%m/%Y')}",
@@ -110,6 +113,7 @@ def conciliacao():
         transacoes_pendentes=transacoes_pendentes,
         forms_atribuicao=forms_atribuicao,
         status_filter=status_filter,
+        devedores=resumo_devedores(),
     )
 
 
@@ -117,6 +121,9 @@ def conciliacao():
 @login_required
 def atribuir_transacao(transaction_id):
     transacao = Transaction.query.get_or_404(transaction_id)
+    if transacao.restante <= 0:
+        flash("Só dá para vincular a um aluguel um recebimento com valor disponível.", "danger")
+        return redirect(url_for("financeiro.conciliacao"))
     form = ManualAssignForm(prefix=f"t{transacao.id}")
     candidatas = ExpectedCharge.query.filter(
         ExpectedCharge.status.in_(["pending", "late", "missing"])
@@ -125,16 +132,30 @@ def atribuir_transacao(transaction_id):
 
     if form.validate_on_submit():
         cobranca = ExpectedCharge.query.get_or_404(form.expected_charge_id.data)
-        transacao.status = "matched"
-        transacao.matched_expected_charge_id = cobranca.id
-        transacao.matched_car_id = cobranca.agreement.car_id
-        transacao.matched_by = "manual"
-        cobranca.status = "matched"
+        alocar(transacao, cobranca, "manual", com_desconto=True)
         db.session.commit()
         flash("Transação vinculada com sucesso.", "success")
+        if transacao.restante > 0:
+            flash(
+                f"Sobraram R$ {transacao.restante:.2f} deste pagamento: vincule a outra "
+                "cobrança ou ignore.",
+                "info",
+            )
+        if cobranca.restante > 0:
+            flash(f"Ainda faltam R$ {cobranca.restante:.2f} nesta cobrança.", "info")
     else:
         flash("Selecione uma cobrança válida.", "danger")
 
+    return redirect(url_for("financeiro.conciliacao"))
+
+
+@financeiro_bp.route("/transacoes/<int:transaction_id>/desvincular", methods=["POST"])
+@login_required
+def desvincular_transacao(transaction_id):
+    transacao = Transaction.query.get_or_404(transaction_id)
+    desvincular(transacao)
+    db.session.commit()
+    flash("Pagamento desvinculado. Ele voltou para as transações não conciliadas.", "info")
     return redirect(url_for("financeiro.conciliacao"))
 
 

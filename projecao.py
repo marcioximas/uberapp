@@ -21,6 +21,7 @@ from models import (
 )
 from importador import gerar_cobrancas_esperadas, atualizar_status_cobrancas
 from contas_fixas import gerar_ocorrencias
+from recebimentos import recebido_por_carro
 
 
 def _month_bounds(year, month):
@@ -43,17 +44,7 @@ def calcular_saldo_atual():
     hoje = date.today()
     saldo = Decimal(settings.saldo_inicial)
 
-    cobrancas = (
-        ExpectedCharge.query.join(RentalAgreement)
-        .filter(
-            ExpectedCharge.status == "matched",
-            ExpectedCharge.due_date >= settings.saldo_data,
-            ExpectedCharge.due_date <= hoje,
-        )
-        .all()
-    )
-    for c in cobrancas:
-        saldo += Decimal(c.amount_expected)
+    saldo += sum(recebido_por_carro(settings.saldo_data, hoje).values(), Decimal("0"))
 
     ocorrencias = (
         RecurringOccurrence.query.join(RecurringItem)
@@ -118,7 +109,7 @@ def calcular_projecao(meses=6):
             .all()
         )
         receita = sum(
-            (Decimal(c.amount_expected) * c.agreement.reliability_pct / 100 for c in cobrancas),
+            (c.restante * c.agreement.reliability_pct / 100 for c in cobrancas),
             Decimal("0"),
         )
 

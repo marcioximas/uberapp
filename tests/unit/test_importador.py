@@ -121,7 +121,7 @@ def test_conciliar_transacoes_prefers_nearest_due_date_when_windows_overlap(db, 
     db.session.refresh(transacao)
     assert transacao.status == "matched"
     assert transacao.matched_by == "auto"
-    cobranca = ExpectedCharge.query.get(transacao.matched_expected_charge_id)
+    cobranca = transacao.allocations[0].expected_charge
     assert cobranca.due_date == date(2026, 7, 6)
 
 
@@ -156,3 +156,40 @@ def test_importar_extrato_creates_batch_and_transactions(db, admin_user, agreeme
     # a transação positiva de 400 deve ter conciliado automaticamente com o aluguel
     positiva = next(t for t in transacoes if t.amount > 0)
     assert positiva.status == "matched"
+
+
+def _csv(*linhas):
+    return io.BytesIO(("Data;Lançamento;Valor\n" + "\n".join(linhas) + "\n").encode("utf-8"))
+
+
+def test_reimportar_periodo_sobreposto_traz_so_as_linhas_novas(db, admin_user):
+    antiga = "08/07/2026;PIX RECEBIDO JOAO 08/07;400,00"
+    importar_extrato(_csv(antiga), "ate-08.csv", admin_user.id)
+
+    batch = importar_extrato(
+        _csv(antiga, "15/07/2026;PIX RECEBIDO JOAO 15/07;400,00"), "ate-15.csv", admin_user.id
+    )
+
+    assert batch.row_count == 1
+    assert batch.repetidas == 1
+    assert Transaction.query.count() == 2
+
+
+def test_linhas_iguais_no_mesmo_extrato_sao_mantidas(db, admin_user):
+    linha = "08/07/2026;PIX ENVIADO;-50,00"
+    importar_extrato(_csv(linha, linha), "extrato.csv", admin_user.id)
+    assert Transaction.query.count() == 2
+
+    # mais uma igual no mesmo dia, num extrato posterior: só a terceira é nova
+    importar_extrato(_csv(linha, linha, linha), "extrato2.csv", admin_user.id)
+    assert Transaction.query.count() == 3
+
+
+def test_reimportar_o_mesmo_extrato_nao_cria_importacao(db, admin_user):
+    from models import ImportBatch
+
+    importar_extrato(io.BytesIO(CSV_TIPICO), "extrato.csv", admin_user.id)
+    with pytest.raises(ImportadorError, match="já foram importadas"):
+        importar_extrato(io.BytesIO(CSV_TIPICO), "extrato.csv", admin_user.id)
+    assert ImportBatch.query.count() == 1
+    assert Transaction.query.count() == 2

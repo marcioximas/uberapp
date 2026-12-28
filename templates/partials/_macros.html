@@ -12,6 +12,15 @@
   </div>
 {% endmacro %}
 
+{% macro valor_cobranca(c) %}
+  R$ {{ "%.2f"|format(c.amount_expected) }}
+  {% if c.valor_pago > 0 and c.status != "matched" %}
+    <div class="small text-muted">Pago R$ {{ "%.2f"|format(c.valor_pago) }} · falta R$ {{ "%.2f"|format(c.restante) }}</div>
+  {% elif c.allocations and c.valor_pago > 0 and c.valor_pago < c.amount_expected and not c.manually_confirmed %}
+    <div class="small text-muted">Recebido R$ {{ "%.2f"|format(c.valor_pago) }}</div>
+  {% endif %}
+{% endmacro %}
+
 {% macro status_badge(status) %}
   {% set map = {
     "ok": "success", "pending": "secondary", "matched": "success",

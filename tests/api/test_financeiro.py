@@ -459,3 +459,55 @@ def test_conta_fixa_a_pagar_nao_gera_aporte(auth_client, db):
     ocorrencia = RecurringOccurrence.query.one()
     auth_client.post(f"/financeiro/ocorrencias/{ocorrencia.id}/confirmar")
     assert PartnerContributionOccurrence.query.count() == 0
+
+
+def _transacao(db, valor, descricao="recebimento"):
+    batch = ImportBatch(filename="teste.csv", row_count=1)
+    db.session.add(batch)
+    db.session.flush()
+    transacao = Transaction(
+        import_batch_id=batch.id, transaction_date=date(2026, 7, 8),
+        description=descricao, amount=valor,
+    )
+    db.session.add(transacao)
+    db.session.commit()
+    return transacao
+
+
+def test_vincular_parcial_mostra_quanto_falta_e_permite_desvincular(auth_client, db):
+    car, driver, agreement = _criar_agreement(db)
+    auth_client.get("/financeiro/conciliacao")
+    transacao = _transacao(db, 150)
+    cobranca = ExpectedCharge.query.order_by(ExpectedCharge.due_date).first()
+
+    resp = auth_client.post(
+        f"/financeiro/transacoes/{transacao.id}/atribuir",
+        data={f"t{transacao.id}-expected_charge_id": str(cobranca.id)},
+        follow_redirects=True,
+    )
+    assert "Em atraso por motorista".encode() in resp.data
+    assert "Pago R$ 150.00 · falta R$ 250.00".encode() in resp.data
+    db.session.refresh(cobranca)
+    assert cobranca.status != "matched"
+
+    auth_client.post(f"/financeiro/transacoes/{transacao.id}/desvincular", follow_redirects=True)
+    db.session.refresh(cobranca)
+    db.session.refresh(transacao)
+    assert cobranca.restante == 400
+    assert transacao.status == "unmatched"
+
+
+def test_nao_vincula_saida_a_um_aluguel(auth_client, db):
+    _criar_agreement(db)
+    auth_client.get("/financeiro/conciliacao")
+    transacao = _transacao(db, -1600, "PIX ENVIADO")
+    cobranca = ExpectedCharge.query.first()
+
+    auth_client.post(
+        f"/financeiro/transacoes/{transacao.id}/atribuir",
+        data={f"t{transacao.id}-expected_charge_id": str(cobranca.id)},
+        follow_redirects=True,
+    )
+    db.session.refresh(transacao)
+    assert transacao.status == "unmatched"
+    assert transacao.allocations == []
