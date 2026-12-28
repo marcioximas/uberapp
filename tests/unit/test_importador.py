@@ -193,3 +193,49 @@ def test_reimportar_o_mesmo_extrato_nao_cria_importacao(db, admin_user):
         importar_extrato(io.BytesIO(CSV_TIPICO), "extrato.csv", admin_user.id)
     assert ImportBatch.query.count() == 1
     assert Transaction.query.count() == 2
+
+def test_parse_planilha_xlsx_do_itau_acha_a_aba_de_lancamentos():
+    """O extrato do Itaú abre em outra aba e traz saldos e aplicação automática."""
+    workbook = Workbook()
+    lancamentos = workbook.active
+    lancamentos.title = "Lançamentos"
+    for linha in [
+        [None] * 6,
+        ["Nome:", "EMPRESA LTDA"],
+        ["Lançamentos"],
+        ["Data", "Lançamento", "Razão social", "CPF/CNPJ", "Valor (R$)", "Saldo (R$)"],
+        ["24/12/2026", "SALDO TOTAL DISPONÍVEL DIA", "", "", None, 3501.66],
+        ["24/12/2026", "APL APLIC AUT MAIS AP", "", "", -700.0, None],
+        ["24/12/2026", "PIX RECEBIDO JOAO 24/12", "JOAO MOTORISTA", "111.222.333-44", 700.0, None],
+        ["17/12/2026", "RES APLIC AUT MAIS", "", "", 1892.76, None],
+        ["17/12/2026", "RENDIMENTOS REND PAGO APLIC AUT MAIS", "", "", 0.06, None],
+        ["17/12/2026", "PIX ENVIADO", "FULANO", "222.333.444-55", -1892.82, None],
+    ]:
+        lancamentos.append(linha)
+    posicao = workbook.create_sheet("Posição Consolidada")
+    posicao.append(["Descrição", "Valor (R$)", "Saldo (R$)"])
+    workbook.active = posicao
+    arquivo = io.BytesIO()
+    workbook.save(arquivo)
+    arquivo.seek(0)
+
+    linhas, ignoradas = parse_planilha_xlsx(arquivo)
+
+    assert [(l["description"], l["amount"]) for l in linhas] == [
+        ("PIX RECEBIDO JOAO 24/12", Decimal("700.0")),
+        ("PIX ENVIADO", Decimal("-1892.82")),
+    ]
+    assert "111.222.333-44" in linhas[0]["raw_row"]
+    assert ignoradas == 4
+
+
+def test_parse_itau_csv_ignora_saldos_e_aplicacao_automatica():
+    linhas, ignoradas = parse_itau_csv(
+        _csv(
+            "28/08/2026;RES APLIC AUT MAIS;156,65",
+            "28/08/2026;SALDO APLIC. AUT.;",
+            "28/08/2026;PIX ENVIADO;-156,6",
+        )
+    )
+    assert [l["description"] for l in linhas] == ["PIX ENVIADO"]
+    assert ignoradas == 2

@@ -30,6 +30,10 @@ COLUNA_ALIASES = {
 }
 
 
+# Linhas do extrato Itaú que não são pagamentos: saldos do dia e aplicação automática
+PREFIXOS_IGNORADOS = ("saldo ", "sdo ", "apl aplic", "res aplic", "rendimentos rend pago aplic")
+
+
 class ImportadorError(Exception):
     pass
 
@@ -39,6 +43,11 @@ def _normalizar(texto):
 
     texto = unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode("ascii")
     return texto.strip().lower()
+
+
+def _linha_interna(descricao):
+    """True para saldos e movimentos da aplicação automática, que não são pagamentos."""
+    return " ".join(_normalizar(descricao).split()).startswith(PREFIXOS_IGNORADOS)
 
 
 def _detectar_delimitador(linhas):
@@ -131,6 +140,9 @@ def parse_itau_csv(file_stream):
             linhas_ignoradas += 1
             continue
         descricao = celulas[indices["descricao"]].strip()
+        if _linha_interna(descricao):
+            linhas_ignoradas += 1
+            continue
         linhas_validas.append(
             {
                 "date": data_transacao,
@@ -146,28 +158,38 @@ def parse_itau_csv(file_stream):
     return linhas_validas, linhas_ignoradas
 
 
-def parse_planilha_xlsx(file_stream):
-    """Lê uma planilha com colunas de data, descrição e valor."""
-    try:
-        workbook = load_workbook(file_stream, read_only=True, data_only=True)
-    except Exception as exc:
-        raise ImportadorError("Não foi possível abrir a planilha Excel (.xlsx).") from exc
-
-    worksheet = workbook.active
-    linhas = list(worksheet.iter_rows(values_only=True))
-    cabecalho = None
-    indices = None
+def _cabecalho_planilha(linhas):
+    """Procura o cabeçalho nas primeiras linhas. Retorna (posição, índices) ou (None, None)."""
     for linha_idx, linha in enumerate(linhas[:15]):
         celulas = [_normalizar(str(c or "")) for c in linha]
-        encontrados = {}
+        indices = {}
         for campo, aliases in COLUNA_ALIASES.items():
             for idx, celula in enumerate(celulas):
                 if celula in aliases:
-                    encontrados[campo] = idx
+                    indices[campo] = idx
                     break
-        if len(encontrados) == len(COLUNA_ALIASES):
-            cabecalho = linha_idx
-            indices = encontrados
+        if len(indices) == len(COLUNA_ALIASES):
+            return linha_idx, indices
+    return None, None
+
+
+def parse_planilha_xlsx(file_stream):
+    """Lê a primeira aba que tenha colunas de data, descrição e valor.
+
+    O extrato .xlsx do Itaú tem várias abas e abre em "Posição Consolidada"; os
+    lançamentos ficam em outra. Não usa read_only porque esse arquivo declara um tamanho
+    errado para as abas, e nesse modo o openpyxl deixaria linhas de fora.
+    """
+    try:
+        workbook = load_workbook(file_stream, data_only=True)
+    except Exception as exc:
+        raise ImportadorError("Não foi possível abrir a planilha Excel (.xlsx).") from exc
+
+    cabecalho = None
+    for worksheet in workbook.worksheets:
+        linhas = list(worksheet.iter_rows(values_only=True))
+        cabecalho, indices = _cabecalho_planilha(linhas)
+        if cabecalho is not None:
             break
 
     if cabecalho is None:
@@ -188,6 +210,9 @@ def parse_planilha_xlsx(file_stream):
             linhas_ignoradas += 1
             continue
         descricao = str(linha[indices["descricao"]] or "").strip()
+        if _linha_interna(descricao):
+            linhas_ignoradas += 1
+            continue
         linhas_validas.append(
             {
                 "date": data_transacao,
