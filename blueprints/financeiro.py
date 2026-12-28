@@ -1,4 +1,4 @@
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 
 from flask import Blueprint, render_template, redirect, url_for, flash, request
 from flask_login import login_required, current_user
@@ -75,6 +75,11 @@ def conciliacao():
     query = ExpectedCharge.query
     if status_filter:
         query = query.filter_by(status=status_filter)
+    hoje = date.today()
+    limite = hoje + timedelta(days=7)
+    mostrar_futuras = request.args.get("futuras") == "1"
+    if not mostrar_futuras:
+        query = query.filter(ExpectedCharge.due_date <= limite)
     cobrancas = query.order_by(ExpectedCharge.due_date.desc()).limit(200).all()
 
     transacoes_pendentes = (
@@ -83,14 +88,17 @@ def conciliacao():
         .all()
     )
 
+    candidatas = (
+        ExpectedCharge.query.filter(
+            ExpectedCharge.status.in_(["pending", "late", "missing"]),
+            ExpectedCharge.due_date <= hoje + timedelta(days=30),
+        )
+        .order_by(ExpectedCharge.due_date)
+        .all()
+    )
     forms_atribuicao = {}
     for transacao in transacoes_pendentes:
         form = ManualAssignForm(prefix=f"t{transacao.id}")
-        candidatas = (
-            ExpectedCharge.query.filter(ExpectedCharge.status.in_(["pending", "late", "missing"]))
-            .order_by(ExpectedCharge.due_date)
-            .all()
-        )
         form.expected_charge_id.choices = [
             (
                 c.id,
@@ -114,6 +122,10 @@ def conciliacao():
         forms_atribuicao=forms_atribuicao,
         status_filter=status_filter,
         devedores=resumo_devedores(),
+        contratos_vencendo=RentalAgreement.vencendo(hoje),
+        hoje=hoje,
+        limite=limite,
+        mostrar_futuras=mostrar_futuras,
     )
 
 

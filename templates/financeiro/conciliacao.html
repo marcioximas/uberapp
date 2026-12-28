@@ -7,6 +7,7 @@
   <a href="{{ url_for('financeiro.importar') }}" class="btn btn-primary btn-sm">Importar extrato/planilha</a>
 </div>
 
+{% include "partials/_contratos_vencendo.html" %}
 {% if devedores %}
 <h2 class="h5">Em atraso por motorista</h2>
 <table class="table table-sm bg-white">
@@ -34,6 +35,13 @@
 </div>
 
 <h2 class="h5">Cobranças esperadas</h2>
+<p class="small text-muted">
+  {% if mostrar_futuras %}
+  Mostrando também as cobranças futuras. <a href="{{ url_for('financeiro.conciliacao', status=status_filter) }}">Ver só até a próxima semana</a>
+  {% else %}
+  Vencimentos até {{ limite.strftime("%d/%m/%Y") }}. <a href="{{ url_for('financeiro.conciliacao', status=status_filter, futuras=1) }}">Ver futuras</a>
+  {% endif %}
+</p>
 <table class="table table-sm bg-white">
   <thead>
     <tr><th>Vencimento</th><th>Carro</th><th>Motorista</th><th>Valor</th><th>Status</th><th></th></tr>

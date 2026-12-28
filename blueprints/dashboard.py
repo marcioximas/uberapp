@@ -11,6 +11,7 @@ from models import (
     Fine,
     GPSReading,
     MaintenanceItem,
+    RentalAgreement,
     RecurringItem,
     RecurringOccurrence,
     AdHocEntry,
@@ -354,6 +355,8 @@ def index():
 
     return render_template(
         "dashboard/index.html",
+        contratos_vencendo=RentalAgreement.vencendo(hoje),
+        hoje=hoje,
         resumo_cobrancas=resumo_cobrancas,
         alertas_manutencao=alertas_manutencao,
         alertas_multas=alertas_multas,

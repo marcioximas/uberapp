@@ -1,4 +1,4 @@
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 from decimal import Decimal
 
 from flask_login import UserMixin
@@ -9,6 +9,9 @@ from extensions import db
 # Janelas de tolerância da conciliação financeira (em dias)
 TOLERANCIA_DIAS = 5
 CARENCIA_MISSING_DIAS = 30
+
+# Antecedência do aviso de contrato perto de vencer (em dias)
+DIAS_AVISO_VALIDADE = 15
 
 # Limiar de "atenção" nos alertas de manutenção (fração do intervalo)
 LIMIAR_ATENCAO = 0.9
@@ -119,7 +122,8 @@ class RentalAgreement(db.Model):
     weekday = db.Column(db.Integer)  # 0=Monday, para frequency == weekly
     day_of_month = db.Column(db.Integer)  # 1-28, para frequency == monthly
     start_date = db.Column(db.Date, nullable=False)
-    end_date = db.Column(db.Date)
+    valid_until = db.Column(db.Date)  # validade prevista; vazio = prazo indeterminado
+    end_date = db.Column(db.Date)  # data em que foi de fato encerrado
     active = db.Column(db.Boolean, default=True, nullable=False)
     notes = db.Column(db.Text)
     reliability_pct = db.Column(db.Integer, default=100, nullable=False)
@@ -131,6 +135,16 @@ class RentalAgreement(db.Model):
     expected_charges = db.relationship(
         "ExpectedCharge", back_populates="agreement", order_by="ExpectedCharge.due_date"
     )
+
+    @classmethod
+    def vencendo(cls, today=None):
+        """Contratos ativos já vencidos ou que vencem nos próximos DIAS_AVISO_VALIDADE dias."""
+        limite = (today or date.today()) + timedelta(days=DIAS_AVISO_VALIDADE)
+        return (
+            cls.query.filter(cls.active.is_(True), cls.valid_until <= limite)
+            .order_by(cls.valid_until)
+            .all()
+        )
 
     def __repr__(self):
         return f"<RentalAgreement car={self.car_id} driver={self.driver_id} amount={self.amount}>"

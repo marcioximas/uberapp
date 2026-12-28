@@ -368,3 +368,55 @@ def test_driver_detail_links_to_edit_agreement(auth_client, db):
     agreement = _contrato_com_cobrancas(db)
     resp = auth_client.get(f"/motoristas/{agreement.driver_id}")
     assert f"/contratos/{agreement.id}/editar".encode() in resp.data
+
+
+def test_valid_until_removes_unpaid_charges_after_it_and_stops_generation(auth_client, db):
+    agreement = _contrato_com_cobrancas(db)
+    validade = date.today() + timedelta(days=7)
+
+    _editar_contrato(auth_client, agreement, valid_until=validade.isoformat())
+    gerar_cobrancas_esperadas(until_date=date.today() + timedelta(days=60))
+
+    db.session.refresh(agreement)
+    assert agreement.active is True
+    assert agreement.valid_until == validade
+    assert max(_vencimentos(agreement)) == validade
+
+
+def test_renewing_agreement_generates_charges_again(auth_client, db):
+    agreement = _contrato_com_cobrancas(db)
+    hoje = date.today()
+    _editar_contrato(auth_client, agreement, valid_until=hoje.isoformat())
+    _editar_contrato(auth_client, agreement, valid_until=(hoje + timedelta(days=21)).isoformat())
+
+    gerar_cobrancas_esperadas(until_date=hoje + timedelta(days=60))
+
+    assert max(_vencimentos(agreement)) == hoje + timedelta(days=21)
+
+
+def test_valid_until_before_start_is_rejected(auth_client, db):
+    agreement = _contrato_com_cobrancas(db)
+    antes = agreement.start_date - timedelta(days=1)
+    _editar_contrato(auth_client, agreement, valid_until=antes.isoformat())
+    db.session.refresh(agreement)
+    assert agreement.valid_until is None
+
+
+def test_expiring_agreement_shows_warning(auth_client, db):
+    agreement = _contrato_com_cobrancas(db)
+    aviso = "O sistema não gera cobrança depois dessa data".encode()
+    hoje = date.today()
+
+    for dias, aparece in [(60, False), (10, True), (-1, True)]:
+        agreement.valid_until = hoje + timedelta(days=dias)
+        db.session.commit()
+        assert (aviso in auth_client.get("/").data) is aparece
+        assert (aviso in auth_client.get("/financeiro/conciliacao").data) is aparece
+
+
+def test_conciliacao_hides_far_future_charges_by_default(auth_client, db):
+    _contrato_com_cobrancas(db)
+    longe = (date.today() + timedelta(days=28)).strftime("%d/%m/%Y").encode()
+
+    assert longe not in auth_client.get("/financeiro/conciliacao").data
+    assert longe in auth_client.get("/financeiro/conciliacao?futuras=1").data

@@ -308,7 +308,7 @@ def importar_planilha_financeira(file_stream, filename, user_id):
 
 
 def cancelar_cobrancas_fora_da_vigencia():
-    """Remove cobranças sem pagamento anteriores ao início ou posteriores ao fim do contrato.
+    """Remove cobranças sem pagamento antes do início ou depois da validade/fim do contrato.
 
     Cobranças com algum pagamento (do extrato ou confirmado manualmente) são mantidas.
     Retorna quantas foram removidas. Não faz commit.
@@ -318,6 +318,7 @@ def cancelar_cobrancas_fora_da_vigencia():
         .filter(
             db.or_(
                 ExpectedCharge.due_date < RentalAgreement.start_date,
+                ExpectedCharge.due_date > RentalAgreement.valid_until,
                 db.and_(
                     RentalAgreement.active.is_(False),
                     RentalAgreement.end_date.isnot(None),
@@ -336,13 +337,16 @@ def cancelar_cobrancas_fora_da_vigencia():
 
 
 def gerar_cobrancas_esperadas(until_date=None):
-    """Gera ExpectedCharge para todo agreement ativo, do start_date até until_date (padrão: hoje)."""
+    """Gera ExpectedCharge para todo agreement ativo, do start_date até until_date (padrão: hoje).
+
+    Nunca passa da validade do contrato (valid_until), quando preenchida.
+    """
     until_date = until_date or date.today()
     cancelar_cobrancas_fora_da_vigencia()
 
     for agreement in RentalAgreement.query.filter_by(active=True).all():
         fim = agreement.end_date or until_date
-        fim = min(fim, until_date)
+        fim = min(fim, until_date, agreement.valid_until or until_date)
         datas = gerar_datas_vencimento(
             agreement.start_date, agreement.frequency, agreement.weekday, agreement.day_of_month, fim
         )

@@ -36,6 +36,7 @@
           {% if ag.discounted_amount %}
           <p class="mb-1"><strong>Com desconto:</strong> R$ {{ "%.2f"|format(ag.discounted_amount) }}</p>
           {% endif %}
+          <p class="mb-2"><strong>Válido até:</strong> {{ ag.valid_until.strftime("%d/%m/%Y") if ag.valid_until else "prazo indeterminado" }}</p>
           <a href="{{ url_for('agreements.edit_agreement', agreement_id=ag.id) }}" class="btn btn-sm btn-outline-secondary">Editar contrato</a>
           <form method="post" action="{{ url_for('agreements.end_agreement', agreement_id=ag.id) }}" class="d-inline">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

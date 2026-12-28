@@ -70,6 +70,9 @@ class RentalAgreementForm(FlaskForm):
         "Dia do mês (aluguel mensal)", validators=[Optional(), NumberRange(min=1, max=28)]
     )
     start_date = DateField("Início da vigência", validators=[DataRequired()])
+    valid_until = DateField(
+        "Válido até (deixe vazio se for por prazo indeterminado)", validators=[Optional()]
+    )
     end_date = DateField(
         "Encerrado em (deixe vazio se o contrato continua)", validators=[Optional()]
     )
@@ -80,6 +83,10 @@ class RentalAgreementForm(FlaskForm):
     )
     notes = TextAreaField("Observações", validators=[Optional()])
     submit = SubmitField("Salvar contrato")
+
+    def validate_valid_until(self, field):
+        if self.start_date.data and field.data < self.start_date.data:
+            raise ValidationError("A validade não pode ser antes do início.")
 
     def validate_end_date(self, field):
         if field.data > date.today():

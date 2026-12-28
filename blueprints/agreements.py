@@ -36,6 +36,7 @@ def new_agreement(car_id):
             weekday=int(form.weekday.data) if form.frequency.data == "weekly" and form.weekday.data else None,
             day_of_month=form.day_of_month.data if form.frequency.data == "monthly" else None,
             start_date=form.start_date.data,
+            valid_until=form.valid_until.data,
             reliability_pct=form.reliability_pct.data or 100,
             notes=form.notes.data,
         )
@@ -68,6 +69,7 @@ def edit_agreement(agreement_id):
         )
         agreement.day_of_month = form.day_of_month.data if form.frequency.data == "monthly" else None
         agreement.start_date = form.start_date.data
+        agreement.valid_until = form.valid_until.data
         agreement.reliability_pct = form.reliability_pct.data or 100
         agreement.notes = form.notes.data
         if form.end_date.data:
