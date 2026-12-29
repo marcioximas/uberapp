@@ -300,7 +300,7 @@ def index():
     for carro in Car.query.filter_by(active=True).all():
         for fine in Fine.query.filter_by(car_id=carro.id).all():
             status = fine.status_display(hoje)
-            if status not in ("paga", "recorrida", "rejected"):
+            if status not in Fine.STATUS_RESOLVIDOS:
                 alertas_multas.append((carro, fine, status))
     alertas_multas.sort(key=lambda x: 0 if x[2] == "vencida" else 1)
     total_multas_pendentes = len(alertas_multas)

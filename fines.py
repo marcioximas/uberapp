@@ -18,7 +18,9 @@ def upsert_fine(car, dados, consulted_at=None):
 
     Casa por (car_id, numero_ait). Se já existir, atualiza só os campos
     extracted_*/raw_response/consulted_at — nunca sobrescreve confirmed_valor,
-    confirmed_vencimento, status, notes ou paid_date, que são humanos.
+    confirmed_vencimento, status, notes ou paid_date, que são humanos. A exceção
+    é a multa com baixa automática (ver baixar_ausentes): se o Detran-DF voltar
+    a listá-la, ela volta para revisão.
 
     Não commita: quem chama decide o momento do commit (permite consultar
     vários carros e comitar 1x, ou 1 commit por carro pra isolar falhas).
@@ -31,6 +33,9 @@ def upsert_fine(car, dados, consulted_at=None):
         fine = Fine(car_id=car.id, numero_ait=dados["numero_ait"])
         db.session.add(fine)
 
+    if fine.status == "baixada":
+        fine.status = "pending_review"
+
     fine.extracted_data_infracao = dados.get("data_infracao")
     fine.extracted_local = dados.get("local")
     fine.extracted_descricao = dados.get("descricao")
@@ -41,3 +46,21 @@ def upsert_fine(car, dados, consulted_at=None):
     fine.raw_response = dados.get("raw_response")
     fine.consulted_at = consulted_at or datetime.utcnow()
     return fine, is_new
+
+
+def baixar_ausentes(car, multas, consulted_at=None):
+    """Dá baixa nas multas em aberto do carro que o Detran-DF não lista mais
+    (pagas, canceladas etc.).
+
+    `multas` é a lista completa de uma consulta que deu certo — nunca chame com
+    o resultado de uma consulta que falhou. Só mexe em pending_review/confirmed;
+    não commita. Retorna as multas baixadas.
+    """
+    listadas = {dados["numero_ait"] for dados in multas}
+    baixadas = []
+    for fine in Fine.query.filter_by(car_id=car.id).all():
+        if fine.status in ("pending_review", "confirmed") and fine.numero_ait not in listadas:
+            fine.status = "baixada"
+            fine.consulted_at = consulted_at or datetime.utcnow()
+            baixadas.append(fine)
+    return baixadas

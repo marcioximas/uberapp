@@ -99,7 +99,7 @@ def create_app(test_config=None):
     def inject_multas_pendentes_revisao():
         """Contagem de multas raspadas que ainda ninguém revisou — usada pelo
         alerta global (partials/_multas_alerta.html) em toda página logada,
-        pra avisar assim que a automação diária encontra uma multa nova."""
+        pra avisar assim que a consulta encontra uma multa nova."""
         if not current_user.is_authenticated:
             return {"multas_pendentes_revisao_count": 0}
         count = Fine.query.filter_by(status="pending_review").count()

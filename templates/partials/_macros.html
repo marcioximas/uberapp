@@ -28,7 +28,7 @@
     "atrasado": "danger", "missing": "danger",
     "unmatched": "secondary", "ignored": "dark",
     "pending_review": "secondary", "confirmed": "success", "rejected": "dark",
-    "paga": "success", "recorrida": "info", "vencida": "danger"
+    "paga": "success", "recorrida": "info", "vencida": "danger", "baixada": "dark"
   } %}
   {% set labels = {
     "ok": "OK", "pending": "Pendente", "matched": "Conciliado",
@@ -36,7 +36,8 @@
     "atrasado": "Atrasado", "missing": "Não pago",
     "unmatched": "Não conciliado", "ignored": "Ignorado",
     "pending_review": "Aguardando revisão", "confirmed": "Confirmado", "rejected": "Rejeitado",
-    "paga": "Paga", "recorrida": "Recorrida", "vencida": "Vencida"
+    "paga": "Paga", "recorrida": "Recorrida", "vencida": "Vencida",
+    "baixada": "Não consta mais no Detran"
   } %}
   <span class="badge bg-{{ map.get(status, 'secondary') }}">{{ labels.get(status, status) }}</span>
 {% endmacro %}

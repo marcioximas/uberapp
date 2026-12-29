@@ -3,6 +3,10 @@
 {% block title %}Alertas de multas{% endblock %}
 {% block content %}
 <h1 class="h4 mb-3">Multas pendentes da frota</h1>
+<p class="small {{ 'text-danger' if consulta_desatualizada else 'text-muted' }}">
+  {% if ultima_consulta %}Última consulta ao Detran-DF: {{ ultima_consulta.strftime("%d/%m/%Y") }}.{% else %}Nenhuma consulta ao Detran-DF gravada.{% endif %}
+  {% if consulta_desatualizada %}Dados desatualizados: rode consultar_multas.bat no computador.{% endif %}
+</p>
 {% if not linhas %}
 <p class="text-muted">Nenhuma multa pendente no momento.</p>
 {% else %}

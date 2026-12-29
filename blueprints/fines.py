@@ -18,10 +18,16 @@ def alertas():
     for car in Car.query.filter_by(active=True).all():
         for fine in Fine.query.filter_by(car_id=car.id).all():
             status = fine.status_display(hoje)
-            if status not in ("paga", "recorrida", "rejected"):
+            if status not in Fine.STATUS_RESOLVIDOS:
                 linhas.append((car, fine, status))
+    ultima_consulta = Fine.ultima_consulta()
     linhas.sort(key=lambda x: 0 if x[2] == "vencida" else 1)
-    return render_template("fines/alertas.html", linhas=linhas)
+    return render_template(
+        "fines/alertas.html",
+        linhas=linhas,
+        ultima_consulta=ultima_consulta,
+        consulta_desatualizada=ultima_consulta is None or (hoje - ultima_consulta).days > 7,
+    )
 
 
 @fines_bp.route("/<int:fine_id>/revisar", methods=["GET", "POST"])

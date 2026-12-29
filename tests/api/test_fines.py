@@ -1,3 +1,5 @@
+from datetime import datetime, timedelta
+
 from models import Car, Fine
 
 
@@ -106,3 +108,19 @@ def test_global_alert_hidden_when_no_pending_review_fine(auth_client, db):
     resp = auth_client.get("/")
     assert resp.status_code == 200
     assert "aguardando revisão".encode() not in resp.data
+
+
+def test_multa_baixada_some_dos_alertas(auth_client, db):
+    car, fine = _car_com_multa(db, status="baixada")
+    assert fine.numero_ait.encode() not in auth_client.get("/multas/").data
+    assert "Não consta mais no Detran".encode() in auth_client.get(f"/carros/{car.id}").data
+
+
+def test_alertas_avisa_quando_a_consulta_esta_desatualizada(auth_client, db):
+    car, fine = _car_com_multa(db)
+    fine.consulted_at = datetime.utcnow() - timedelta(days=30)
+    db.session.commit()
+    assert "Dados desatualizados".encode() in auth_client.get("/multas/").data
+    fine.consulted_at = datetime.utcnow()
+    db.session.commit()
+    assert "Dados desatualizados".encode() not in auth_client.get("/multas/").data

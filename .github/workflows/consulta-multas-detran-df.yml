@@ -1,12 +1,8 @@
 name: Consulta diária de multas Detran-DF
 
 on:
-  # Agendamento desativado em 2026-12-14 (falhava todo dia). Para reativar,
-  # volte o bloco abaixo:
-  # schedule:
-  #   # 07:00 horário de Brasília = 10:00 UTC; aos 7min porque o GitHub atrasa
-  #   # ou descarta agendamentos no topo da hora.
-  #   - cron: '7 10 * * *'
+  # Sem agendamento: o Detran-DF não aceita conexão de fora do Brasil e os
+  # servidores do GitHub ficam nos EUA. Use consultar_multas.bat no computador.
   workflow_dispatch: {}
 
 jobs:

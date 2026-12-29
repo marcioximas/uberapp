@@ -19,7 +19,12 @@ Fluxo:
 
 Variáveis de ambiente: DETRAN_DF_CLIENT_ID, DETRAN_DF_CLIENT_SECRET
 (ver .env.example).
+
+O servidor do Detran-DF só aceita conexão vinda do Brasil: do GitHub Actions e
+do Render (EUA) a conexão dá timeout. Por isso a consulta roda do computador
+local, com consultar_multas.bat.
 """
+import json
 import os
 import time
 from datetime import datetime
@@ -28,7 +33,11 @@ import requests
 
 TOKEN_URL = "https://acesso.detran.df.gov.br/auth/realms/detran-portal/protocol/openid-connect/token"
 DEBITOS_URL = "https://route5-api.detran.df.gov.br/fuse-service-prod/api/veiculo/codbarras/SEM_BOLETO/{chassi}/{ano}/debitos"
-TENTATIVAS_AUTENTICACAO = 3
+TENTATIVAS = 3
+AVISO_FORA_DO_BRASIL = (
+    "O Detran-DF não aceita conexão de fora do Brasil: rode de um computador no "
+    "Brasil, não do GitHub Actions nem do Render."
+)
 
 # O WAF na frente da API do Detran-DF rejeita requisições sem cara de navegador
 # (ex.: User-Agent padrão do requests). Estes são os mesmos headers que o
@@ -51,6 +60,37 @@ class DetranDFNotConfigured(DetranDFError):
     pass
 
 
+def _requisitar_json(metodo, url, acao, **kwargs):
+    """Faz a requisição e devolve o JSON (dict), tentando de novo quando a falha
+    costuma ser passageira: conexão, HTTP 5xx ou página HTML do WAF no lugar do JSON."""
+    erro = causa = None
+    for tentativa in range(TENTATIVAS):
+        if tentativa:
+            time.sleep(2)
+        try:
+            resp = metodo(url, **kwargs)
+        except requests.RequestException as exc:
+            erro, causa = f"falha de conexão: {exc}. {AVISO_FORA_DO_BRASIL}", exc
+            continue
+
+        if resp.status_code >= 500:
+            erro, causa = f"HTTP {resp.status_code}", None
+            continue
+        if resp.status_code >= 400:
+            raise DetranDFError(f"Falha ao {acao}: HTTP {resp.status_code} {resp.text[:300]}")
+
+        try:
+            dados = resp.json()
+        except ValueError as exc:
+            erro, causa = f"resposta não é JSON: {resp.text[:300]}", exc
+            continue
+        if isinstance(dados, dict):
+            return dados
+        erro, causa = f"resposta em formato inesperado: {resp.text[:300]}", None
+
+    raise DetranDFError(f"Falha ao {acao} após {TENTATIVAS} tentativas — {erro}") from causa
+
+
 def obter_token_servico():
     client_id = os.environ.get("DETRAN_DF_CLIENT_ID")
     client_secret = os.environ.get("DETRAN_DF_CLIENT_SECRET")
@@ -59,60 +99,33 @@ def obter_token_servico():
             "DETRAN_DF_CLIENT_ID / DETRAN_DF_CLIENT_SECRET não configurados no ambiente."
         )
 
-    for tentativa in range(TENTATIVAS_AUTENTICACAO):
-        try:
-            resp = requests.post(
-                TOKEN_URL,
-                auth=(client_id, client_secret),
-                data={"grant_type": "client_credentials", "scope": "profile phone email"},
-                headers={**_HEADERS_NAVEGADOR, "Accept": "application/json, image/*"},
-                timeout=15,
-            )
-        except requests.RequestException as exc:
-            if tentativa == TENTATIVAS_AUTENTICACAO - 1:
-                raise DetranDFError(
-                    f"Falha de conexão ao autenticar no Detran-DF após "
-                    f"{TENTATIVAS_AUTENTICACAO} tentativas: {exc}"
-                ) from exc
-            time.sleep(2)
-            continue
-
-        if resp.status_code >= 400:
-            raise DetranDFError(
-                f"Falha ao autenticar no Detran-DF: HTTP {resp.status_code} {resp.text}"
-            )
-
-        try:
-            return resp.json()["access_token"]
-        except (KeyError, ValueError):
-            if tentativa == TENTATIVAS_AUTENTICACAO - 1:
-                raise DetranDFError(
-                    f"Resposta inesperada ao autenticar no Detran-DF após "
-                    f"{TENTATIVAS_AUTENTICACAO} tentativas: {resp.text}"
-                )
-            time.sleep(2)
+    dados = _requisitar_json(
+        requests.post,
+        TOKEN_URL,
+        "autenticar no Detran-DF",
+        auth=(client_id, client_secret),
+        data={"grant_type": "client_credentials", "scope": "profile phone email"},
+        headers={**_HEADERS_NAVEGADOR, "Accept": "application/json, image/*"},
+        timeout=15,
+    )
+    if not dados.get("access_token"):
+        raise DetranDFError("O Detran-DF respondeu à autenticação sem o access_token.")
+    return dados["access_token"]
 
 
 def consultar_debitos_por_chassi(chassi, token, ano="ANOS_ANTERIORES"):
     """Retorna o JSON bruto de débitos/multas do veículo (chassi), sem tratamento."""
-    url = DEBITOS_URL.format(chassi=chassi, ano=ano)
-    try:
-        resp = requests.get(
-            url,
-            headers={
-                **_HEADERS_NAVEGADOR,
-                "Authorization": f"Bearer {token}",
-                "Accept": "application/json, image/*",
-            },
-            timeout=20,
-        )
-    except requests.RequestException as exc:
-        raise DetranDFError(f"Falha de conexão ao consultar débitos ({chassi}): {exc}") from exc
-
-    if resp.status_code >= 400:
-        raise DetranDFError(f"Falha ao consultar débitos ({chassi}): HTTP {resp.status_code} {resp.text}")
-
-    return resp.json()
+    return _requisitar_json(
+        requests.get,
+        DEBITOS_URL.format(chassi=chassi, ano=ano),
+        f"consultar débitos ({chassi})",
+        headers={
+            **_HEADERS_NAVEGADOR,
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/json, image/*",
+        },
+        timeout=20,
+    )
 
 
 def _parse_data_br(texto):
@@ -136,10 +149,13 @@ def _parse_valor(texto):
 def extrair_multas(resposta_json):
     """Converte o campo infracoesVeiculo da resposta bruta em list[dict] no
     formato esperado por fines.upsert_fine."""
-    import json as _json
+    if "infracoesVeiculo" not in resposta_json:
+        # Sem o campo não dá para saber se o carro está sem multas; tratar como
+        # lista vazia daria baixa indevida nas multas já gravadas.
+        raise DetranDFError("Resposta do Detran-DF sem o campo infracoesVeiculo.")
 
     multas = []
-    for infracao in resposta_json.get("infracoesVeiculo") or []:
+    for infracao in resposta_json["infracoesVeiculo"] or []:
         multas.append({
             "numero_ait": infracao.get("numeroAuto"),
             "data_infracao": _parse_data_br(infracao.get("dataInfracao")),
@@ -149,7 +165,7 @@ def extrair_multas(resposta_json):
             "vencimento": _parse_data_br(infracao.get("dataVencimento")),
             "pontos": infracao.get("pontosInfracao"),
             "orgao_status": infracao.get("descSituacao"),
-            "raw_response": _json.dumps(infracao, ensure_ascii=False),
+            "raw_response": json.dumps(infracao, ensure_ascii=False),
         })
     return multas
 

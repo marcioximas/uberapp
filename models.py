@@ -483,6 +483,9 @@ class Fine(db.Model):
         db.UniqueConstraint("car_id", "numero_ait", name="uq_fine_car_ait"),
     )
 
+    # status em que não há mais nada a fazer: some dos alertas de multa pendente
+    STATUS_RESOLVIDOS = ("paga", "recorrida", "rejected", "baixada")
+
     id = db.Column(db.Integer, primary_key=True)
     car_id = db.Column(db.Integer, db.ForeignKey("cars.id"), nullable=False)
     numero_ait = db.Column(db.String(30), nullable=False)  # nº do Auto de Infração — chave natural
@@ -503,12 +506,19 @@ class Fine(db.Model):
 
     status = db.Column(db.String(15), nullable=False, default="pending_review")
     # "pending_review" | "confirmed" | "paga" | "recorrida" | "rejected"
+    # | "baixada" (o Detran-DF deixou de listar; ver fines.baixar_ausentes)
     reviewed_by_user_id = db.Column(db.Integer, db.ForeignKey("users.id"))
     paid_date = db.Column(db.Date)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     car = db.relationship("Car", back_populates="fines")
     reviewed_by = db.relationship("User")
+
+    @classmethod
+    def ultima_consulta(cls):
+        """Data (horário de Brasília) da última consulta gravada, ou None."""
+        ultima = db.session.query(db.func.max(cls.consulted_at)).scalar()
+        return (ultima - timedelta(hours=3)).date() if ultima else None
 
     @property
     def valor(self):

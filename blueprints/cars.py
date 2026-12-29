@@ -19,7 +19,7 @@ def list_cars():
     hoje = date.today()
     multas_pendentes_por_carro = {}
     for fine in Fine.query.all():
-        if fine.status_display(hoje) not in ("paga", "recorrida", "rejected"):
+        if fine.status_display(hoje) not in Fine.STATUS_RESOLVIDOS:
             multas_pendentes_por_carro[fine.car_id] = multas_pendentes_por_carro.get(fine.car_id, 0) + 1
 
     return render_template(

@@ -1,3 +1,4 @@
+import pytest
 import requests
 
 import detran_df
@@ -54,3 +55,53 @@ def test_obter_token_tenta_novamente_apos_resposta_html_do_waf(monkeypatch):
 
     assert detran_df.obter_token_servico() == "token"
     assert len(chamadas) == 2
+
+
+class _Resposta:
+    def __init__(self, dados=None, status_code=200, text=""):
+        self.dados, self.status_code, self.text = dados, status_code, text
+
+    def json(self):
+        return self.dados
+
+
+def _fila(monkeypatch, metodo, respostas):
+    chamadas = []
+
+    def fake(*args, **kwargs):
+        chamadas.append(args)
+        resposta = respostas.pop(0)
+        if isinstance(resposta, Exception):
+            raise resposta
+        return resposta
+
+    monkeypatch.setattr(detran_df.requests, metodo, fake)
+    monkeypatch.setattr(detran_df.time, "sleep", lambda segundos: None)
+    return chamadas
+
+
+def test_debitos_tenta_novamente_apos_timeout_e_html_do_waf(monkeypatch):
+    chamadas = _fila(monkeypatch, "get", [
+        requests.Timeout("lento"), _RespostaWaf(), _Resposta({"infracoesVeiculo": []}),
+    ])
+    assert detran_df.consultar_debitos_por_chassi("CHASSI", "token") == {"infracoesVeiculo": []}
+    assert len(chamadas) == 3
+
+
+def test_conexao_recusada_explica_bloqueio_fora_do_brasil(monkeypatch):
+    _fila(monkeypatch, "get", [requests.Timeout("lento")] * 3)
+    with pytest.raises(detran_df.DetranDFError, match="fora do Brasil"):
+        detran_df.consultar_debitos_por_chassi("CHASSI", "token")
+
+
+def test_erro_4xx_nao_tenta_de_novo(monkeypatch):
+    chamadas = _fila(monkeypatch, "get", [_Resposta(status_code=403, text="Forbidden")])
+    with pytest.raises(detran_df.DetranDFError, match="HTTP 403"):
+        detran_df.consultar_debitos_por_chassi("CHASSI", "token")
+    assert len(chamadas) == 1
+
+
+def test_extrair_multas_sem_o_campo_e_erro_e_nao_lista_vazia():
+    assert detran_df.extrair_multas({"infracoesVeiculo": None}) == []
+    with pytest.raises(detran_df.DetranDFError):
+        detran_df.extrair_multas({"mensagem": "erro"})
