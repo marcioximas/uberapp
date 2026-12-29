@@ -274,6 +274,7 @@ class AdHocEntryForm(FlaskForm):
 class FineReviewForm(FlaskForm):
     confirmed_valor = DecimalField("Valor (R$)", places=2, validators=[DataRequired()])
     confirmed_vencimento = DateField("Vencimento", validators=[Optional()])
+    driver_id = SelectField("Motorista responsável", coerce=int, default=0)
     notes = TextAreaField("Observações", validators=[Optional()])
     submit = SubmitField("Confirmar")
 

@@ -509,10 +509,40 @@ class Fine(db.Model):
     # | "baixada" (o Detran-DF deixou de listar; ver fines.baixar_ausentes)
     reviewed_by_user_id = db.Column(db.Integer, db.ForeignKey("users.id"))
     paid_date = db.Column(db.Date)
+    driver_id = db.Column(db.Integer, db.ForeignKey("drivers.id", name="fk_fines_driver_id"))
+    # motorista escolhido à mão; vazio = quem tinha contrato na data da infração
+    driver_paid_date = db.Column(db.Date)  # quando o motorista acertou a multa com a frota
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     car = db.relationship("Car", back_populates="fines")
+    driver = db.relationship("Driver")
     reviewed_by = db.relationship("User")
+
+    @property
+    def motorista_pelo_contrato(self):
+        """Quem tinha contrato do carro na data da infração, ou None."""
+        dia = self.extracted_data_infracao
+        if not dia:
+            return None
+        contratos = [
+            ag for ag in self.car.rental_agreements
+            if ag.start_date <= dia and (ag.end_date is None or dia <= ag.end_date)
+        ]
+        return max(contratos, key=lambda ag: ag.start_date).driver if contratos else None
+
+    @property
+    def motorista(self):
+        return self.driver or self.motorista_pelo_contrato
+
+    @property
+    def motorista_deve(self):
+        """True enquanto o motorista não acertou a multa com a frota. Independe de ela
+        já estar quitada no Detran-DF: se a frota pagou, ele ainda precisa reembolsar."""
+        return (
+            self.status not in ("recorrida", "rejected")
+            and self.driver_paid_date is None
+            and self.motorista is not None
+        )
 
     @classmethod
     def ultima_consulta(cls):

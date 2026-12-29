@@ -485,7 +485,7 @@ def test_vincular_parcial_mostra_quanto_falta_e_permite_desvincular(auth_client,
         data={f"t{transacao.id}-expected_charge_id": str(cobranca.id)},
         follow_redirects=True,
     )
-    assert "Em atraso por motorista".encode() in resp.data
+    assert "O que cada motorista deve".encode() in resp.data
     assert "Pago R$ 150.00 · falta R$ 250.00".encode() in resp.data
     db.session.refresh(cobranca)
     assert cobranca.status != "matched"

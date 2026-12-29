@@ -88,9 +88,10 @@ def test_debitos_tenta_novamente_apos_timeout_e_html_do_waf(monkeypatch):
     assert len(chamadas) == 3
 
 
-def test_conexao_recusada_explica_bloqueio_fora_do_brasil(monkeypatch):
-    _fila(monkeypatch, "get", [requests.Timeout("lento")] * 3)
-    with pytest.raises(detran_df.DetranDFError, match="fora do Brasil"):
+@pytest.mark.parametrize("resposta", [requests.Timeout("lento"), _RespostaWaf()])
+def test_falha_persistente_explica_o_bloqueio(monkeypatch, resposta):
+    _fila(monkeypatch, "get", [resposta] * 3)
+    with pytest.raises(detran_df.DetranDFError, match="firewall do Detran-DF"):
         detran_df.consultar_debitos_por_chassi("CHASSI", "token")
 
 

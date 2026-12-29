@@ -3,7 +3,8 @@ from flask_login import login_required
 
 from extensions import db
 from forms import DriverForm
-from models import Driver
+from models import Driver, Fine
+from recebimentos import resumo_devedores
 
 drivers_bp = Blueprint("drivers", __name__, url_prefix="/motoristas")
 
@@ -63,4 +64,12 @@ def deactivate_driver(driver_id):
 @login_required
 def detail(driver_id):
     driver = Driver.query.get_or_404(driver_id)
-    return render_template("drivers/detail.html", driver=driver)
+    return render_template(
+        "drivers/detail.html",
+        driver=driver,
+        dividas=[linha for linha in resumo_devedores() if linha["driver"].id == driver.id],
+        multas=[
+            fine for fine in Fine.query.order_by(Fine.extracted_data_infracao.desc()).all()
+            if fine.motorista is driver and fine.status != "rejected"
+        ],
+    )

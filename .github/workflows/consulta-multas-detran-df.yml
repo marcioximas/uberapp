@@ -1,8 +1,8 @@
 name: Consulta diária de multas Detran-DF
 
 on:
-  # Sem agendamento: o Detran-DF não aceita conexão de fora do Brasil e os
-  # servidores do GitHub ficam nos EUA. Use consultar_multas.bat no computador.
+  # Sem agendamento: o firewall do Detran-DF recusa as chamadas vindas do GitHub
+  # ("Request Rejected"). Use consultar_multas.bat no computador.
   workflow_dispatch: {}
 
 jobs:

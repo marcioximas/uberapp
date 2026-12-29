@@ -41,3 +41,17 @@
   } %}
   <span class="badge bg-{{ map.get(status, 'secondary') }}">{{ labels.get(status, status) }}</span>
 {% endmacro %}
+
+{% macro botao_acerto_multa(fine) %}
+  {% if fine.motorista and fine.status not in ("recorrida", "rejected") %}
+  <form method="post" action="{{ url_for('fines.motorista_acertou', fine_id=fine.id) }}" class="d-inline">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% if fine.driver_paid_date %}
+    <span class="small text-success">Motorista acertou em {{ fine.driver_paid_date.strftime("%d/%m/%Y") }}</span>
+    <button class="btn btn-sm btn-link">Desfazer</button>
+    {% else %}
+    <button class="btn btn-sm btn-outline-success">Motorista acertou</button>
+    {% endif %}
+  </form>
+  {% endif %}
+{% endmacro %}

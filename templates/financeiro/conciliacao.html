@@ -9,16 +9,16 @@
 
 {% include "partials/_contratos_vencendo.html" %}
 {% if devedores %}
-<h2 class="h5">Em atraso por motorista</h2>
+<h2 class="h5">O que cada motorista deve</h2>
 <table class="table table-sm bg-white">
-  <thead><tr><th>Motorista</th><th>Carro</th><th>Desde</th><th>Cobranças</th><th>Deve</th></tr></thead>
+  <thead><tr><th>Motorista</th><th>Carro</th><th>Aluguel atrasado</th><th>Multas</th><th>Total</th></tr></thead>
   <tbody>
     {% for d in devedores %}
     <tr>
-      <td>{{ d.agreement.driver.name }}{% if not d.agreement.active %} <span class="badge bg-secondary">Contrato encerrado</span>{% endif %}</td>
-      <td>{{ d.agreement.car.plate }}</td>
-      <td>{{ d.desde.strftime("%d/%m/%Y") }}</td>
-      <td>{{ d.cobrancas }}</td>
+      <td><a href="{{ url_for('drivers.detail', driver_id=d.driver.id) }}">{{ d.driver.name }}</a>{% if d.encerrado %} <span class="badge bg-secondary">Contrato encerrado</span>{% endif %}</td>
+      <td>{{ d.car.plate }}</td>
+      <td>{% if d.cobrancas %}R$ {{ "%.2f"|format(d.aluguel) }}<div class="small text-muted">{{ d.cobrancas }} cobrança(s), desde {{ d.desde.strftime("%d/%m/%Y") }}</div>{% else %}-{% endif %}</td>
+      <td>{% if d.qtd_multas %}R$ {{ "%.2f"|format(d.multas) }}<div class="small"><a href="{{ url_for('fines.alertas') }}">{{ d.qtd_multas }} multa(s)</a></div>{% else %}-{% endif %}</td>
       <td><strong>R$ {{ "%.2f"|format(d.total) }}</strong></td>
     </tr>
     {% endfor %}

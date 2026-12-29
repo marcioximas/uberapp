@@ -7,6 +7,7 @@ from decimal import Decimal
 from extensions import db
 from models import (
     ExpectedCharge,
+    Fine,
     PaymentAllocation,
     RentalAgreement,
     Transaction,
@@ -132,20 +133,47 @@ def recebido_por_carro(inicio, fim):
 
 
 def resumo_devedores(hoje=None):
-    """Aluguel vencido e não recebido por contrato, do maior para o menor."""
+    """O que cada motorista deve por carro, do maior para o menor total: aluguel
+    vencido e não recebido separado das multas que ele ainda não acertou."""
     hoje = hoje or date.today()
+    resumo = {}
+
+    def linha_de(driver, car):
+        return resumo.setdefault(
+            (driver.id, car.id),
+            {
+                "driver": driver,
+                "car": car,
+                "encerrado": not any(ag.active and ag.car_id == car.id for ag in driver.rental_agreements),
+                "desde": None,
+                "cobrancas": 0,
+                "aluguel": Decimal("0"),
+                "qtd_multas": 0,
+                "multas": Decimal("0"),
+                "total": Decimal("0"),
+            },
+        )
+
     vencidas = (
         ExpectedCharge.query.join(RentalAgreement)
         .filter(ExpectedCharge.status != "matched", ExpectedCharge.due_date < hoje)
         .order_by(ExpectedCharge.due_date)
         .all()
     )
-    resumo = {}
     for c in vencidas:
-        linha = resumo.setdefault(
-            c.rental_agreement_id,
-            {"agreement": c.agreement, "desde": c.due_date, "cobrancas": 0, "total": Decimal("0")},
-        )
+        linha = linha_de(c.agreement.driver, c.agreement.car)
+        linha["desde"] = linha["desde"] or c.due_date
         linha["cobrancas"] += 1
+        linha["aluguel"] += c.restante
         linha["total"] += c.restante
+
+    for fine in Fine.query.all():
+        if not fine.motorista_deve:
+            continue
+        linha = linha_de(fine.motorista, fine.car)
+        valor = Decimal(fine.valor or 0)
+        linha["qtd_multas"] += 1
+        linha["multas"] += valor
+        linha["total"] += valor
+
     return sorted(resumo.values(), key=lambda linha: linha["total"], reverse=True)

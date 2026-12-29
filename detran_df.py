@@ -20,9 +20,9 @@ Fluxo:
 Variáveis de ambiente: DETRAN_DF_CLIENT_ID, DETRAN_DF_CLIENT_SECRET
 (ver .env.example).
 
-O servidor do Detran-DF só aceita conexão vinda do Brasil: do GitHub Actions e
-do Render (EUA) a conexão dá timeout. Por isso a consulta roda do computador
-local, com consultar_multas.bat.
+O firewall do Detran-DF recusa as chamadas feitas do GitHub Actions ("Request
+Rejected"), embora o mesmo código funcione de um computador no Brasil. Por isso
+a consulta roda do computador local, com consultar_multas.bat.
 """
 import json
 import os
@@ -34,9 +34,9 @@ import requests
 TOKEN_URL = "https://acesso.detran.df.gov.br/auth/realms/detran-portal/protocol/openid-connect/token"
 DEBITOS_URL = "https://route5-api.detran.df.gov.br/fuse-service-prod/api/veiculo/codbarras/SEM_BOLETO/{chassi}/{ano}/debitos"
 TENTATIVAS = 3
-AVISO_FORA_DO_BRASIL = (
-    "O Detran-DF não aceita conexão de fora do Brasil: rode de um computador no "
-    "Brasil, não do GitHub Actions nem do Render."
+AVISO_BLOQUEIO = (
+    "O firewall do Detran-DF recusa servidores como os do GitHub Actions: rode de um "
+    "computador no Brasil (consultar_multas.bat)."
 )
 
 # O WAF na frente da API do Detran-DF rejeita requisições sem cara de navegador
@@ -70,7 +70,7 @@ def _requisitar_json(metodo, url, acao, **kwargs):
         try:
             resp = metodo(url, **kwargs)
         except requests.RequestException as exc:
-            erro, causa = f"falha de conexão: {exc}. {AVISO_FORA_DO_BRASIL}", exc
+            erro, causa = f"falha de conexão: {exc}. {AVISO_BLOQUEIO}", exc
             continue
 
         if resp.status_code >= 500:
@@ -82,7 +82,7 @@ def _requisitar_json(metodo, url, acao, **kwargs):
         try:
             dados = resp.json()
         except ValueError as exc:
-            erro, causa = f"resposta não é JSON: {resp.text[:300]}", exc
+            erro, causa = f"resposta não é JSON: {resp.text[:300]} {AVISO_BLOQUEIO}", exc
             continue
         if isinstance(dados, dict):
             return dados

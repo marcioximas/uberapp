@@ -1,8 +1,47 @@
 {% extends "base.html" %}
+{% from "partials/_macros.html" import status_badge, botao_acerto_multa %}
 {% block title %}{{ driver.name }}{% endblock %}
 {% block content %}
 <h1 class="h4 mb-3">{{ driver.name }} {% if not driver.active %}<span class="badge bg-secondary">Inativo</span>{% endif %}</h1>
 <p><strong>Telefone:</strong> {{ driver.phone or "-" }} &nbsp; <strong>CPF:</strong> {{ driver.document | cpf_mascarado or "-" }}{% if driver.payer_names %} &nbsp; <strong>Pagadores alternativos:</strong> {{ driver.payer_names }}{% endif %}</p>
+
+<h2 class="h5">O que deve</h2>
+{% if not dividas %}
+<p class="text-muted">Nada em aberto.</p>
+{% else %}
+<table class="table table-sm bg-white">
+  <thead><tr><th>Carro</th><th>Aluguel atrasado</th><th>Multas</th><th>Total</th></tr></thead>
+  <tbody>
+    {% for d in dividas %}
+    <tr>
+      <td>{{ d.car.plate }}</td>
+      <td>R$ {{ "%.2f"|format(d.aluguel) }}</td>
+      <td>R$ {{ "%.2f"|format(d.multas) }}</td>
+      <td><strong>R$ {{ "%.2f"|format(d.total) }}</strong></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+{% if multas %}
+<h2 class="h5">Multas</h2>
+<table class="table table-sm bg-white">
+  <thead><tr><th>Data</th><th>Carro</th><th>Infração</th><th>Valor</th><th>Status</th><th></th></tr></thead>
+  <tbody>
+    {% for fine in multas %}
+    <tr>
+      <td>{{ fine.extracted_data_infracao.strftime("%d/%m/%Y") if fine.extracted_data_infracao else "-" }}</td>
+      <td>{{ fine.car.plate }}</td>
+      <td>{{ fine.extracted_descricao or "-" }}<div class="small text-muted">AIT {{ fine.numero_ait }}</div></td>
+      <td>{{ "R$ " + "%.2f"|format(fine.valor) if fine.valor is not none else "-" }}</td>
+      <td>{{ status_badge(fine.status_display()) }}</td>
+      <td class="text-end">{{ botao_acerto_multa(fine) }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
 
 <h2 class="h5">Contratos</h2>
 {% if not driver.rental_agreements %}

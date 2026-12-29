@@ -1,6 +1,6 @@
 @echo off
 rem Consulta as multas no Detran-DF e grava no sistema no ar.
-rem Precisa rodar no Brasil: o Detran-DF bloqueia o GitHub e o Render.
+rem Roda daqui porque o firewall do Detran-DF recusa o GitHub.
 cd /d "%~dp0"
 .venv\Scripts\python.exe detran_df_multas.py --apply --producao
 if errorlevel 1 goto falhou

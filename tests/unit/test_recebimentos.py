@@ -109,7 +109,9 @@ def test_resumo_devedores_soma_so_o_que_venceu_e_falta(db, contrato):
     _pagar(db, 1030, date(2026, 7, 16))
     [linha] = resumo_devedores(hoje=date(2026, 7, 22))
     # vencidas antes de 22/07: 08/07 (falta 370) e 15/07 (falta 700)
-    assert linha["agreement"].id == contrato.id
+    assert (linha["driver"], linha["car"]) == (contrato.driver, contrato.car)
+    assert linha["aluguel"] == Decimal("1070")
+    assert linha["multas"] == 0
     assert linha["cobrancas"] == 2
     assert linha["desde"] == date(2026, 7, 8)
     assert linha["total"] == Decimal("1070")
