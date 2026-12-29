@@ -16,6 +16,7 @@
       {{ render_field(form.start_date) }}
       {{ render_field(form.valid_until) }}
       {% if agreement %}{{ render_field(form.end_date) }}{% endif %}
+      {{ render_field(form.deposit_amount) }}
       {{ render_field(form.reliability_pct) }}
       {{ render_field(form.notes) }}
       {{ form.submit(class="btn btn-primary") }}

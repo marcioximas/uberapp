@@ -3,9 +3,9 @@ from flask_login import login_required
 from datetime import date
 
 from extensions import db
-from forms import RentalAgreementForm
+from forms import DepositEntryForm, RentalAgreementForm
 from importador import cancelar_cobrancas_fora_da_vigencia
-from models import Car, Driver, RentalAgreement
+from models import Car, DepositEntry, Driver, RentalAgreement
 
 agreements_bp = Blueprint("agreements", __name__)
 
@@ -38,6 +38,7 @@ def new_agreement(car_id):
             start_date=form.start_date.data,
             valid_until=form.valid_until.data,
             reliability_pct=form.reliability_pct.data or 100,
+            deposit_amount=form.deposit_amount.data,
             notes=form.notes.data,
         )
         db.session.add(agreement)
@@ -71,6 +72,7 @@ def edit_agreement(agreement_id):
         agreement.start_date = form.start_date.data
         agreement.valid_until = form.valid_until.data
         agreement.reliability_pct = form.reliability_pct.data or 100
+        agreement.deposit_amount = form.deposit_amount.data
         agreement.notes = form.notes.data
         if form.end_date.data:
             agreement.end_date = form.end_date.data
@@ -95,3 +97,40 @@ def end_agreement(agreement_id):
     db.session.commit()
     flash("Contrato encerrado.", "info")
     return redirect(url_for("cars.detail", car_id=agreement.car_id))
+
+
+@agreements_bp.route("/contratos/<int:agreement_id>/caucao", methods=["POST"])
+@login_required
+def add_deposit_entry(agreement_id):
+    agreement = RentalAgreement.query.get_or_404(agreement_id)
+    form = DepositEntryForm()
+    if not form.validate_on_submit():
+        erros = "; ".join(f"{form[campo].label.text}: {msgs[0]}" for campo, msgs in form.errors.items())
+        flash(f"Caução não lançada. {erros}", "danger")
+    elif form.kind.data != "received" and form.amount.data > agreement.caucao_saldo:
+        flash(f"Caução não lançada. O saldo é de R$ {agreement.caucao_saldo:.2f}.", "danger")
+    else:
+        db.session.add(DepositEntry(
+            agreement=agreement,
+            entry_date=form.entry_date.data,
+            kind=form.kind.data,
+            amount=form.amount.data,
+            reference=form.reference.data,
+        ))
+        db.session.commit()
+        flash("Lançamento da caução gravado.", "success")
+    return redirect(url_for("drivers.detail", driver_id=agreement.driver_id))
+
+
+@agreements_bp.route("/caucao/<int:entry_id>/excluir", methods=["POST"])
+@login_required
+def delete_deposit_entry(entry_id):
+    entry = DepositEntry.query.get_or_404(entry_id)
+    agreement = entry.agreement
+    if entry.kind == "received" and entry.amount > agreement.caucao_saldo:
+        flash("Exclua antes os lançamentos que usaram esse valor da caução.", "danger")
+    else:
+        db.session.delete(entry)
+        db.session.commit()
+        flash("Lançamento da caução excluído.", "info")
+    return redirect(url_for("drivers.detail", driver_id=agreement.driver_id))

@@ -10,14 +10,16 @@
 <p class="text-muted">Nada em aberto.</p>
 {% else %}
 <table class="table table-sm bg-white">
-  <thead><tr><th>Carro</th><th>Aluguel atrasado</th><th>Multas</th><th>Total</th></tr></thead>
+  <thead><tr><th>Carro</th><th>Aluguel atrasado</th><th>Multas</th><th>Total</th><th>Caução</th><th>Falta após caução</th></tr></thead>
   <tbody>
     {% for d in dividas %}
     <tr>
       <td>{{ d.car.plate }}</td>
       <td>R$ {{ "%.2f"|format(d.aluguel) }}</td>
       <td>R$ {{ "%.2f"|format(d.multas) }}</td>
-      <td><strong>R$ {{ "%.2f"|format(d.total) }}</strong></td>
+      <td>R$ {{ "%.2f"|format(d.total) }}</td>
+      <td>{% if d.caucao %}- R$ {{ "%.2f"|format(d.caucao) }}{% else %}-{% endif %}</td>
+      <td><strong>R$ {{ "%.2f"|format(d.falta) }}</strong></td>
     </tr>
     {% endfor %}
   </tbody>
@@ -42,6 +44,54 @@
   </tbody>
 </table>
 {% endif %}
+
+{% for ag in driver.rental_agreements if ag.active or ag.deposit_amount or ag.deposit_entries %}
+<h2 class="h5">Caução — {{ ag.car.plate }}{% if not ag.active %} <span class="badge bg-secondary">Contrato encerrado</span>{% endif %}</h2>
+<table class="table table-sm bg-white mb-2">
+  <thead><tr><th>No contrato</th><th>Pago</th><th>Falta pagar</th><th>Usado</th><th>Devolvido</th><th>Saldo com a frota</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>{% if ag.deposit_amount is not none %}R$ {{ "%.2f"|format(ag.deposit_amount) }}{% else %}<a href="{{ url_for('agreements.edit_agreement', agreement_id=ag.id) }}">Informar</a>{% endif %}</td>
+      <td>R$ {{ "%.2f"|format(ag.caucao("received")) }}</td>
+      <td class="{{ 'text-danger' if ag.caucao_falta }}">R$ {{ "%.2f"|format(ag.caucao_falta) }}</td>
+      <td>R$ {{ "%.2f"|format(ag.caucao("used")) }}</td>
+      <td>R$ {{ "%.2f"|format(ag.caucao("returned")) }}</td>
+      <td><strong>R$ {{ "%.2f"|format(ag.caucao_saldo) }}</strong></td>
+    </tr>
+  </tbody>
+</table>
+{% if ag.deposit_entries %}
+<table class="table table-sm bg-white mb-2">
+  <thead><tr><th>Data</th><th>Tipo</th><th>Valor</th><th>Comprovante ou motivo</th><th></th></tr></thead>
+  <tbody>
+    {% for e in ag.deposit_entries %}
+    <tr>
+      <td>{{ e.entry_date.strftime("%d/%m/%Y") }}</td>
+      <td>{{ e.KINDS[e.kind] }}</td>
+      <td>R$ {{ "%.2f"|format(e.amount) }}</td>
+      <td>{{ e.reference or "-" }}</td>
+      <td class="text-end">
+        <form method="post" action="{{ url_for('agreements.delete_deposit_entry', entry_id=e.id) }}" class="d-inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="btn btn-sm btn-outline-danger" onclick="return confirm('Excluir este lançamento da caução?')">Excluir</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+<form method="post" action="{{ url_for('agreements.add_deposit_entry', agreement_id=ag.id) }}" class="row g-2 align-items-end mb-4">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  {% for campo, largura in ((form_caucao.entry_date, 2), (form_caucao.kind, 3), (form_caucao.amount, 2), (form_caucao.reference, 4)) %}
+  <div class="col-md-{{ largura }}">
+    <label class="form-label small mb-1" for="{{ campo.name }}-{{ ag.id }}">{{ campo.label.text }}</label>
+    {{ campo(id=campo.name ~ "-" ~ ag.id, class="form-control form-control-sm" if campo.type != "SelectField" else "form-select form-select-sm") }}
+  </div>
+  {% endfor %}
+  <div class="col-md-1"><button class="btn btn-sm btn-primary">Lançar</button></div>
+</form>
+{% endfor %}
 
 <h2 class="h5">Contratos</h2>
 {% if not driver.rental_agreements %}

@@ -1,8 +1,10 @@
+from datetime import date
+
 from flask import Blueprint, render_template, redirect, url_for, flash
 from flask_login import login_required
 
 from extensions import db
-from forms import DriverForm
+from forms import DepositEntryForm, DriverForm
 from models import Driver, Fine
 from recebimentos import resumo_devedores
 
@@ -67,6 +69,7 @@ def detail(driver_id):
     return render_template(
         "drivers/detail.html",
         driver=driver,
+        form_caucao=DepositEntryForm(formdata=None, entry_date=date.today()),
         dividas=[linha for linha in resumo_devedores() if linha["driver"].id == driver.id],
         multas=[
             fine for fine in Fine.query.order_by(Fine.extracted_data_infracao.desc()).all()

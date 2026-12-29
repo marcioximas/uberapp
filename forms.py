@@ -15,6 +15,8 @@ from wtforms import (
 )
 from wtforms.validators import DataRequired, Optional, Length, NumberRange, ValidationError
 
+from models import DepositEntry
+
 
 class LoginForm(FlaskForm):
     username = StringField("Usuário", validators=[DataRequired()])
@@ -81,6 +83,9 @@ class RentalAgreementForm(FlaskForm):
         default=100,
         validators=[Optional(), NumberRange(min=0, max=100)],
     )
+    deposit_amount = DecimalField(
+        "Caução do contrato (R$)", places=2, validators=[Optional(), NumberRange(min=0)]
+    )
     notes = TextAreaField("Observações", validators=[Optional()])
     submit = SubmitField("Salvar contrato")
 
@@ -93,6 +98,14 @@ class RentalAgreementForm(FlaskForm):
             raise ValidationError("A data de encerramento não pode ser futura.")
         if self.start_date.data and field.data < self.start_date.data:
             raise ValidationError("A data de encerramento não pode ser antes do início.")
+
+
+class DepositEntryForm(FlaskForm):
+    entry_date = DateField("Data", validators=[DataRequired()])
+    kind = SelectField("Tipo", choices=list(DepositEntry.KINDS.items()), validators=[DataRequired()])
+    amount = DecimalField("Valor (R$)", places=2, validators=[DataRequired(), NumberRange(min=0.01)])
+    reference = StringField("Comprovante ou motivo", validators=[Optional(), Length(max=255)])
+    submit = SubmitField("Lançar")
 
 
 class CSVUploadForm(FlaskForm):

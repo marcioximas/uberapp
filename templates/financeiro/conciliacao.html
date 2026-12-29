@@ -11,7 +11,7 @@
 {% if devedores %}
 <h2 class="h5">O que cada motorista deve</h2>
 <table class="table table-sm bg-white">
-  <thead><tr><th>Motorista</th><th>Carro</th><th>Aluguel atrasado</th><th>Multas</th><th>Total</th></tr></thead>
+  <thead><tr><th>Motorista</th><th>Carro</th><th>Aluguel atrasado</th><th>Multas</th><th>Total</th><th>Caução</th><th>Falta após caução</th></tr></thead>
   <tbody>
     {% for d in devedores %}
     <tr>
@@ -19,7 +19,9 @@
       <td>{{ d.car.plate }}</td>
       <td>{% if d.cobrancas %}R$ {{ "%.2f"|format(d.aluguel) }}<div class="small text-muted">{{ d.cobrancas }} cobrança(s), desde {{ d.desde.strftime("%d/%m/%Y") }}</div>{% else %}-{% endif %}</td>
       <td>{% if d.qtd_multas %}R$ {{ "%.2f"|format(d.multas) }}<div class="small"><a href="{{ url_for('fines.alertas') }}">{{ d.qtd_multas }} multa(s)</a></div>{% else %}-{% endif %}</td>
-      <td><strong>R$ {{ "%.2f"|format(d.total) }}</strong></td>
+      <td>R$ {{ "%.2f"|format(d.total) }}</td>
+      <td>{% if d.caucao %}- R$ {{ "%.2f"|format(d.caucao) }}{% else %}-{% endif %}</td>
+      <td><strong>R$ {{ "%.2f"|format(d.falta) }}</strong></td>
     </tr>
     {% endfor %}
   </tbody>

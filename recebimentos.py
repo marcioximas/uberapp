@@ -134,7 +134,10 @@ def recebido_por_carro(inicio, fim):
 
 def resumo_devedores(hoje=None):
     """O que cada motorista deve por carro, do maior para o menor total: aluguel
-    vencido e não recebido separado das multas que ele ainda não acertou."""
+    vencido e não recebido separado das multas que ele ainda não acertou.
+
+    "caucao" é o saldo da caução com a frota e "falta" é o total já descontado dela.
+    É só a conta: o abatimento de verdade é lançado como "Usado" na caução."""
     hoje = hoje or date.today()
     resumo = {}
 
@@ -175,5 +178,10 @@ def resumo_devedores(hoje=None):
         linha["qtd_multas"] += 1
         linha["multas"] += valor
         linha["total"] += valor
+
+    for (driver_id, car_id), linha in resumo.items():
+        contratos = RentalAgreement.query.filter_by(driver_id=driver_id, car_id=car_id)
+        linha["caucao"] = sum((ag.caucao_saldo for ag in contratos), Decimal("0"))
+        linha["falta"] = max(linha["total"] - linha["caucao"], Decimal("0"))
 
     return sorted(resumo.values(), key=lambda linha: linha["total"], reverse=True)

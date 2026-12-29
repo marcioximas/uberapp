@@ -128,6 +128,7 @@ class RentalAgreement(db.Model):
     notes = db.Column(db.Text)
     reliability_pct = db.Column(db.Integer, default=100, nullable=False)
     # % usado só na projeção de caixa, para ponderar motoristas que atrasam
+    deposit_amount = db.Column(db.Numeric(10, 2))  # caução prevista no contrato
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     car = db.relationship("Car", back_populates="rental_agreements")
@@ -135,6 +136,26 @@ class RentalAgreement(db.Model):
     expected_charges = db.relationship(
         "ExpectedCharge", back_populates="agreement", order_by="ExpectedCharge.due_date"
     )
+    deposit_entries = db.relationship(
+        "DepositEntry",
+        back_populates="agreement",
+        order_by="DepositEntry.entry_date, DepositEntry.id",
+        cascade="all, delete-orphan",
+    )
+
+    def caucao(self, *tipos):
+        """Soma dos lançamentos de caução dos tipos pedidos (ver DepositEntry)."""
+        return sum((Decimal(e.amount) for e in self.deposit_entries if e.kind in tipos), Decimal("0"))
+
+    @property
+    def caucao_saldo(self):
+        """Quanto da caução ainda está com a frota."""
+        return self.caucao("received") - self.caucao("used", "returned")
+
+    @property
+    def caucao_falta(self):
+        """Quanto falta o motorista pagar da caução do contrato."""
+        return max(Decimal(self.deposit_amount or 0) - self.caucao("received"), Decimal("0"))
 
     @classmethod
     def vencendo(cls, today=None):
@@ -148,6 +169,25 @@ class RentalAgreement(db.Model):
 
     def __repr__(self):
         return f"<RentalAgreement car={self.car_id} driver={self.driver_id} amount={self.amount}>"
+
+
+class DepositEntry(db.Model):
+    """Movimento da caução de um contrato: pago pelo motorista, usado para abater
+    algo (multa, reparo, aluguel) ou devolvido. Não entra em nenhuma outra conta."""
+
+    __tablename__ = "deposit_entries"
+
+    KINDS = {"received": "Pago pelo motorista", "used": "Usado", "returned": "Devolvido"}
+
+    id = db.Column(db.Integer, primary_key=True)
+    rental_agreement_id = db.Column(db.Integer, db.ForeignKey("rental_agreements.id"), nullable=False)
+    entry_date = db.Column(db.Date, nullable=False)
+    kind = db.Column(db.String(10), nullable=False)  # chave de KINDS
+    amount = db.Column(db.Numeric(10, 2), nullable=False)
+    reference = db.Column(db.String(255))  # comprovante ou motivo, ex.: "PIX 23/11, extrato Itaú"
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    agreement = db.relationship("RentalAgreement", back_populates="deposit_entries")
 
 
 class ExpectedCharge(db.Model):
